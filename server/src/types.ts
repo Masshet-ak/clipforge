@@ -183,3 +183,62 @@ export interface SystemStatus {
     totalBytes?: number;
   };
 }
+
+export interface AiTextStatus {
+  available: boolean;
+  provider: 'ollama' | 'openai' | 'none';
+  model?: string;
+  label: string;
+  local: boolean;
+  reason?: string;
+}
+
+export interface AiTranscriptionStatus {
+  available: boolean;
+  provider: string;
+  model?: string;
+  label: string;
+  reason?: string;
+}
+
+export interface AiStatus {
+  text: AiTextStatus;
+  transcription: AiTranscriptionStatus;
+  captions: { youtube: boolean; language: string };
+  limits: { maxAnalyzeSeconds: number; maxSuggestions: number };
+}
+
+export interface TranscriptSegment {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface AiHighlightSuggestion {
+  id: string;
+  start: number;
+  end: number;
+  duration: number;
+  title: string;
+  hook: string;
+  reason: string;
+  score: number;
+  source: 'ai' | 'heuristic';
+}
+
+export interface AiHighlightsResult {
+  suggestions: AiHighlightSuggestion[];
+  mode: 'ai' | 'heuristic';
+  provider?: string;
+  model?: string;
+  analyzed: { start: number; end: number; truncated: boolean };
+  note?: string;
+}
+
+export interface AiSubtitleResult {
+  srt: string;
+  cueCount: number;
+  source: 'youtube' | 'transcription';
+  language?: string;
+  duration: number;
+}

@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
+  Captions,
   CheckCircle2,
   Cpu,
   HardDrive,
@@ -11,6 +12,7 @@ import {
   RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Wrench,
   XCircle,
@@ -18,7 +20,7 @@ import {
 import { api } from '../lib/api';
 import { cn } from '../lib/cn';
 import { formatBytes, formatDuration, formatUptime } from '../lib/format';
-import type { Aspect, CaptionPosition, DiagnosticResult, Quality } from '../lib/types';
+import type { AiStatus, Aspect, CaptionPosition, DiagnosticResult, Quality } from '../lib/types';
 import {
   Button,
   Callout,
@@ -45,6 +47,17 @@ const ENV_NOTES: Array<{ name: string; description: string; fallback: string }> 
   { name: 'YOUTUBE_MEDIA_MODE', description: '“auto” allows server-side yt-dlp segment downloads; “off” disables them.', fallback: 'auto' },
   { name: 'ALLOW_DIRECT_URL', description: 'Allow importing direct MP4 / HLS links.', fallback: 'true' },
   { name: 'ALLOW_PRIVATE_MEDIA_URLS', description: 'Allow direct URLs that resolve to private or loopback addresses.', fallback: 'false' },
+  { name: 'AI_PROVIDER', description: 'AI text provider: auto probes local Ollama, or use ollama / openai / off.', fallback: 'auto' },
+  { name: 'AI_BASE_URL', description: 'Ollama root URL, or an OpenAI-compatible base URL ending in /v1.', fallback: 'not set' },
+  { name: 'AI_API_KEY', description: 'Server-side key for an OpenAI-compatible text provider. Never sent to the browser.', fallback: 'not set' },
+  { name: 'AI_MODEL', description: 'Chat model name. Empty auto-picks an installed Ollama model.', fallback: 'auto' },
+  { name: 'AI_TRANSCRIBE_BASE_URL', description: 'Whisper-compatible transcription endpoint (for example OpenAI /v1 or local faster-whisper).', fallback: 'not set' },
+  { name: 'AI_TRANSCRIBE_API_KEY', description: 'Server-side key for transcription. Falls back to AI_API_KEY when unset.', fallback: 'not set' },
+  { name: 'AI_TRANSCRIBE_MODEL', description: 'Transcription model name sent to the endpoint above.', fallback: 'whisper-1' },
+  { name: 'AI_CAPTION_LANG', description: 'Default caption / transcript language requested from YouTube and transcription.', fallback: 'en' },
+  { name: 'AI_MAX_ANALYZE_MINUTES', description: 'Longest range sent for highlight analysis in one request (minutes).', fallback: '30' },
+  { name: 'AI_TIMEOUT_SECONDS', description: 'Timeout for a single AI text-model request. Local CPU-only Ollama models can be slow.', fallback: '240' },
+  { name: 'AI_TRANSCRIBE_TIMEOUT_MINUTES', description: 'Timeout for a single transcription request.', fallback: '10' },
 ];
 
 export default function SettingsPage() {
@@ -59,14 +72,40 @@ export default function SettingsPage() {
   const [clearSourcesOpen, setClearSourcesOpen] = useState(false);
   const [clearingSources, setClearingSources] = useState(false);
   const [showEnvNotes, setShowEnvNotes] = useState(false);
+  const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
+  const [aiStatusError, setAiStatusError] = useState<string | null>(null);
+  const [aiRefreshing, setAiRefreshing] = useState(false);
+
+  const loadAiStatus = useCallback(async () => {
+    try {
+      const { ai } = await api.getAiStatus();
+      setAiStatus(ai);
+      setAiStatusError(null);
+    } catch (error) {
+      setAiStatusError(error instanceof Error ? error.message : 'AI status could not be loaded.');
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAiStatus();
+  }, [loadAiStatus]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await refreshAll();
+      await Promise.all([refreshAll(), loadAiStatus()]);
       toast({ variant: 'info', title: 'Status refreshed' });
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  const handleRefreshAi = async () => {
+    setAiRefreshing(true);
+    try {
+      await loadAiStatus();
+    } finally {
+      setAiRefreshing(false);
     }
   };
 
@@ -320,6 +359,121 @@ export default function SettingsPage() {
                 is shown in the editor.
               </p>
             </div>
+          </section>
+
+          {/* AI assistant */}
+          <section className="panel p-5 sm:p-6" aria-label="AI assistant">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-white">
+                  <Sparkles className="h-4 w-4 text-brand-300" />
+                  AI assistant
+                </h2>
+                <p className="mt-1 text-sm leading-relaxed text-ink-400">
+                  Optional helpers for finding highlights. Without a text model, ClipForge still ranks moments from the
+                  transcript. Provider keys stay on the server and never reach the browser.
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => void handleRefreshAi()}
+                loading={aiRefreshing}
+                icon={<RefreshCw className="h-3.5 w-3.5" />}
+              >
+                Recheck
+              </Button>
+            </div>
+
+            {aiStatusError ? (
+              <Callout tone="error" className="mt-4" title="AI status unavailable">
+                {aiStatusError}
+              </Callout>
+            ) : null}
+
+            {aiStatus ? (
+              <div className="mt-4 space-y-3">
+                <div
+                  className={cn(
+                    'rounded-xl border px-3.5 py-3',
+                    aiStatus.text.available
+                      ? 'border-emerald-400/15 bg-emerald-500/[0.05]'
+                      : 'border-white/[0.07] bg-white/[0.025]',
+                  )}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="flex items-center gap-2 text-sm font-medium text-ink-100">
+                      <Sparkles className="h-3.5 w-3.5 text-brand-300" />
+                      Highlight ranking (text model)
+                    </span>
+                    <span
+                      className={cn(
+                        'rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider',
+                        aiStatus.text.available
+                          ? 'bg-emerald-500/15 text-emerald-200'
+                          : 'bg-white/[0.06] text-ink-300',
+                      )}
+                    >
+                      {aiStatus.text.available ? 'Ready' : 'Transcript fallback'}
+                    </span>
+                  </div>
+                  <p className="mt-1 break-words font-mono text-[11px] leading-relaxed text-ink-300">
+                    {aiStatus.text.available
+                      ? `${aiStatus.text.label}${aiStatus.text.local ? ' (local)' : ''}`
+                      : aiStatus.text.reason || 'No AI text provider is configured.'}
+                  </p>
+                </div>
+
+                <div
+                  className={cn(
+                    'rounded-xl border px-3.5 py-3',
+                    aiStatus.transcription.available
+                      ? 'border-emerald-400/15 bg-emerald-500/[0.05]'
+                      : 'border-white/[0.07] bg-white/[0.025]',
+                  )}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="flex items-center gap-2 text-sm font-medium text-ink-100">
+                      <Captions className="h-3.5 w-3.5 text-brand-300" />
+                      Captions &amp; transcription
+                    </span>
+                    <span
+                      className={cn(
+                        'rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider',
+                        aiStatus.transcription.available
+                          ? 'bg-emerald-500/15 text-emerald-200'
+                          : 'bg-white/[0.06] text-ink-300',
+                      )}
+                    >
+                      {aiStatus.transcription.available ? 'Ready' : 'Not configured'}
+                    </span>
+                  </div>
+                  <p className="mt-1 break-words font-mono text-[11px] leading-relaxed text-ink-300">
+                    {aiStatus.transcription.available
+                      ? aiStatus.transcription.label
+                      : aiStatus.transcription.reason || 'No transcription service is configured.'}
+                  </p>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-ink-400">
+                    YouTube captions via yt-dlp:{' '}
+                    <span className={aiStatus.captions.youtube ? 'text-emerald-200' : 'text-amber-200'}>
+                      {aiStatus.captions.youtube ? 'available' : 'yt-dlp not detected'}
+                    </span>{' '}
+                    · default language <span className="font-mono text-ink-300">{aiStatus.captions.language}</span>.
+                    Uploaded .srt files always work as a transcript source.
+                  </p>
+                </div>
+
+                <p className="text-[11px] leading-relaxed text-ink-500">
+                  Highlight analysis limit: {formatDuration(aiStatus.limits.maxAnalyzeSeconds)} per request (raise{' '}
+                  <span className="font-mono text-ink-400">AI_MAX_ANALYZE_MINUTES</span> to extend) · up to{' '}
+                  {aiStatus.limits.maxSuggestions} suggestions per run.
+                </p>
+              </div>
+            ) : !aiStatusError ? (
+              <div className="mt-4 flex items-center gap-2 text-xs text-ink-400">
+                <Spinner className="h-4 w-4" /> Checking AI providers…
+              </div>
+            ) : null}
           </section>
 
           {/* Environment reference */}

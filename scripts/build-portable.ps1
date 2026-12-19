@@ -196,12 +196,22 @@ Run
 
 No Node.js, Python, FFmpeg or yt-dlp installation is needed on this PC.
 
-Optional YouTube API key
+Optional settings (.env)
 ------------------------
-Right-click the tray icon -> "Edit settings (.env)", add your key, save,
+Right-click the tray icon -> "Edit settings (.env)", add values, save,
 then exit and reopen ClipForge.
 
     YOUTUBE_API_KEY=your-key-here
+
+AI helpers are optional too. If Ollama is running on this PC with a chat
+model (for example "ollama pull qwen3.5:4b"), ClipForge finds it
+automatically at http://127.0.0.1:11434. For OpenAI or another
+OpenAI-compatible API, set AI_BASE_URL, AI_API_KEY and AI_MODEL. For
+automatic captions on uploads and Kick recordings, set
+AI_TRANSCRIBE_BASE_URL and AI_TRANSCRIBE_API_KEY (Whisper-compatible).
+Without AI, highlight suggestions fall back to transcript heuristics,
+and .srt subtitles can be uploaded manually. See .env.example inside
+this folder for all variables.
 
 Keep .env private. Never upload it to GitHub or share it.
 

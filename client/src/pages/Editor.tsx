@@ -9,6 +9,7 @@ import {
 import { Link, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  Captions,
   CheckCircle2,
   ChevronRight,
   Clock,
@@ -28,10 +29,12 @@ import {
   SkipBack,
   SkipForward,
   Smartphone,
+  Sparkles,
   Square,
   Upload,
   Volume2,
   VolumeX,
+  Wand2,
   X,
 } from 'lucide-react';
 import { api, clipDownloadUrl, clipPosterUrl, isApiError } from '../lib/api';
@@ -51,6 +54,10 @@ import {
 } from '../lib/format';
 import { buildSampleSrt, parseSrt } from '../lib/srt';
 import type {
+  AiHighlightSuggestion,
+  AiHighlightsRequest,
+  AiHighlightsResult,
+  AiStatus,
   Aspect,
   CaptionPosition,
   ClipRequestPayload,
@@ -75,6 +82,12 @@ import { useLibrary } from '../context/LibraryContext';
 import { useToast } from '../context/ToastContext';
 
 type CaptionMode = 'none' | 'text' | 'srt';
+type HighlightScope = 'all' | 'selection';
+
+const HIGHLIGHT_SCOPE_OPTIONS: Array<{ value: HighlightScope; label: string }> = [
+  { value: 'all', label: 'Whole video' },
+  { value: 'selection', label: 'Selected range' },
+];
 
 const ASPECT_OPTIONS: Array<{ value: Aspect; label: string; hint: string }> = [
   { value: '9:16', label: 'Vertical', hint: 'Shorts · Reels · TikTok' },
@@ -242,6 +255,14 @@ function EditorSession({ source }: { source: PublicSource }) {
   const [srtText, setSrtText] = useState('');
   const [srtName, setSrtName] = useState('');
   const srtInputRef = useRef<HTMLInputElement>(null);
+
+  /* ------------------------------- AI state ------------------------------- */
+  const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
+  const [highlightScope, setHighlightScope] = useState<HighlightScope>('all');
+  const [highlightsLoading, setHighlightsLoading] = useState(false);
+  const [highlightsResult, setHighlightsResult] = useState<AiHighlightsResult | null>(null);
+  const [highlightsError, setHighlightsError] = useState<{ message: string; hint?: string } | null>(null);
+  const [captionsLoading, setCaptionsLoading] = useState(false);
 
   /* ------------------------------ Job state ------------------------------- */
   const [jobId, setJobId] = useState<string | null>(null);
@@ -557,6 +578,23 @@ function EditorSession({ source }: { source: PublicSource }) {
     };
   }, [jobId, jobActive, refreshClips, refreshStats, refreshJobs, toast]);
 
+  /* ------------------------------- AI status ------------------------------- */
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getAiStatus()
+      .then(({ ai }) => {
+        if (!cancelled) setAiStatus(ai);
+      })
+      .catch(() => {
+        /* AI status is optional; the editor still works without it. */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   /* ------------------------------ SRT helpers ------------------------------ */
 
   const srtCues = useMemo(() => (captionMode === 'srt' ? parseSrt(srtText) : []), [captionMode, srtText]);
@@ -610,9 +648,119 @@ function EditorSession({ source }: { source: PublicSource }) {
     setCaptionMode('srt');
   };
 
+  /* ------------------------------ AI handlers ------------------------------ */
+
+  const handleFindHighlights = async () => {
+    if (highlightsLoading || isLive) return;
+    setHighlightsLoading(true);
+    setHighlightsResult(null);
+    setHighlightsError(null);
+    try {
+      const payload: AiHighlightsRequest = {
+        sourceId: source.id,
+        maxSuggestions: 5,
+      };
+      if (highlightScope === 'selection') {
+        payload.start = round2(start);
+        payload.end = round2(end);
+        if (captionMode === 'srt' && srtText.trim() && srtCues.length > 0) {
+          payload.srt = srtText.trim();
+        }
+      } else {
+        payload.start = 0;
+        if (duration > 0) payload.end = round2(duration);
+      }
+      const result = await api.suggestHighlights(payload);
+      setHighlightsResult(result);
+      if (result.suggestions.length > 0) {
+        toast({
+          variant: 'success',
+          title: `Found ${result.suggestions.length} highlight${result.suggestions.length === 1 ? '' : 's'}`,
+          description:
+            result.mode === 'ai'
+              ? 'Ranked by the AI text model. Click a suggestion to load it into the timeline.'
+              : 'Ranked from transcript pacing and hook keywords.',
+        });
+      } else {
+        toast({
+          variant: 'info',
+          title: 'No highlights were suggested',
+          description: 'Try a longer range or a different part of the video.',
+        });
+      }
+    } catch (error) {
+      if (isApiError(error)) {
+        setHighlightsError({ message: error.message, hint: error.hint });
+        toast({ variant: 'error', title: error.message, description: error.hint || error.code });
+      } else {
+        setHighlightsError({ message: 'Highlight analysis failed.' });
+        errorToast(error, 'Highlight analysis failed');
+      }
+    } finally {
+      setHighlightsLoading(false);
+    }
+  };
+
+  const applyHighlight = (suggestion: AiHighlightSuggestion) => {
+    if (isLive) return;
+    if (duration <= 0) {
+      toast({
+        variant: 'info',
+        title: 'Waiting for the video duration',
+        description: 'Let the player finish loading, then apply the highlight again.',
+      });
+      return;
+    }
+    setRange(suggestion.start, suggestion.end);
+    seekTo(clamp(suggestion.start, 0, duration));
+    toast({
+      variant: 'info',
+      title: 'Highlight selected',
+      description: `${formatTimecode(suggestion.start, { hours: 'auto' })} – ${formatTimecode(suggestion.end, { hours: 'auto' })} · ${formatPreciseDuration(suggestion.duration)}`,
+    });
+  };
+
+  const handleGenerateSubtitles = async () => {
+    if (isLive || captionsLoading) return;
+    if (duration <= 0) {
+      toast({
+        variant: 'error',
+        title: 'Wait for the video duration before generating captions.',
+      });
+      return;
+    }
+    setCaptionsLoading(true);
+    try {
+      const result = await api.generateSubtitles({
+        sourceId: source.id,
+        start: round2(start),
+        end: round2(end),
+      });
+      setSrtText(result.srt);
+      setSrtName(`ai-captions-${result.language || 'en'}.srt`);
+      setCaptionMode('srt');
+      toast({
+        variant: 'success',
+        title: `Generated ${result.cueCount} subtitle cue${result.cueCount === 1 ? '' : 's'}`,
+        description:
+          result.source === 'youtube'
+            ? `From YouTube captions${result.language ? ` (${result.language})` : ''}, timed to this clip.`
+            : 'Transcribed from the clip audio and timed to this clip.',
+      });
+    } catch (error) {
+      errorToast(error, 'Captions could not be generated');
+    } finally {
+      setCaptionsLoading(false);
+    }
+  };
+
   /* ------------------------------ Validation ------------------------------- */
 
   const clipLength = isLive ? liveSeconds : Math.max(0, end - start);
+  const canAutoCaption =
+    !isLive &&
+    duration > 0 &&
+    (!aiStatus || source.platform === 'youtube' || aiStatus.transcription.available);
 
   const validationError = useMemo(() => {
     if (!source.clipEnabled) {
@@ -1034,6 +1182,143 @@ function EditorSession({ source }: { source: PublicSource }) {
             </section>
           )}
 
+          {/* AI highlight finder */}
+          {!isLive ? (
+            <section className="panel space-y-4 p-4 sm:p-5" aria-label="AI highlight finder">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="flex items-center gap-2 font-display text-sm font-semibold text-ink-100">
+                    <Sparkles className="h-4 w-4 text-brand-300" />
+                    AI highlight finder
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-ink-400">
+                    Find high-engagement moments from the transcript. Suggestions are ranked and can be loaded into the
+                    timeline with one click.
+                  </p>
+                </div>
+                <span
+                  className={cn(
+                    'chip shrink-0',
+                    aiStatus?.text.available
+                      ? 'border-emerald-400/25 bg-emerald-500/10 text-emerald-200'
+                      : 'border-white/10 bg-white/[0.04] text-ink-300',
+                  )}
+                >
+                  {aiStatus?.text.available ? 'AI model ready' : aiStatus ? 'Heuristic mode' : 'Checking AI…'}
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                <div className="min-w-[220px] flex-1">
+                  <span className="mb-1.5 block text-[13px] font-medium text-ink-200">Analyze</span>
+                  <Segmented<HighlightScope>
+                    options={HIGHLIGHT_SCOPE_OPTIONS}
+                    value={highlightScope}
+                    onChange={setHighlightScope}
+                    size="sm"
+                    ariaLabel="Highlight analysis scope"
+                  />
+                </div>
+                <Button
+                  variant="primary"
+                  onClick={() => void handleFindHighlights()}
+                  loading={highlightsLoading}
+                  disabled={highlightScope === 'selection' && duration <= 0}
+                  icon={<Wand2 className="h-4 w-4" />}
+                >
+                  {highlightsLoading ? 'Analyzing…' : 'Find highlights'}
+                </Button>
+              </div>
+
+              <p className="text-[11px] leading-relaxed text-ink-400">
+                {aiStatus?.text.available
+                  ? `Using ${aiStatus.text.label}.`
+                  : aiStatus?.text.reason
+                    ? `${aiStatus.text.reason} Transcript-based heuristics will be used instead.`
+                    : 'Uses a local Ollama model or your configured OpenAI-compatible provider when available, with transcript-based heuristics as a fallback.'}
+                {highlightScope === 'selection' && captionMode === 'srt' && srtCues.length > 0
+                  ? ' The editor subtitles are reused as the transcript.'
+                  : ''}
+              </p>
+
+              {highlightsError ? (
+                <Callout tone="error" title="Highlights unavailable">
+                  {highlightsError.message}
+                  {highlightsError.hint ? (
+                    <span className="mt-1 block opacity-90">{highlightsError.hint}</span>
+                  ) : null}
+                </Callout>
+              ) : null}
+
+              {highlightsResult ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-400">
+                    <span>
+                      {highlightsResult.suggestions.length > 0
+                        ? `${highlightsResult.suggestions.length} suggestion${highlightsResult.suggestions.length === 1 ? '' : 's'} · analyzed ${formatTimecode(highlightsResult.analyzed.start, { hours: 'auto' })} – ${formatTimecode(highlightsResult.analyzed.end, { hours: 'auto' })}`
+                        : 'No highlights suggested'}
+                    </span>
+                    <span className="chip border-white/10 bg-white/[0.04] text-[10px] text-ink-300">
+                      {highlightsResult.mode === 'ai'
+                        ? `AI ranked${highlightsResult.model ? ` · ${highlightsResult.model}` : ''}`
+                        : 'Heuristic picks'}
+                    </span>
+                  </div>
+
+                  {highlightsResult.note ? (
+                    <Callout tone="info">{highlightsResult.note}</Callout>
+                  ) : null}
+
+                  {highlightsResult.suggestions.length > 0 ? (
+                    <ul className="space-y-2.5">
+                      {highlightsResult.suggestions.map((suggestion, index) => (
+                        <li
+                          key={suggestion.id}
+                          className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-3.5"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="min-w-0 flex-1">
+                              <p className="flex items-start gap-2 text-sm font-semibold text-ink-100">
+                                <span className="mt-0.5 shrink-0 font-mono text-[11px] font-bold text-brand-300">
+                                  #{index + 1}
+                                </span>
+                                <span>{suggestion.title}</span>
+                              </p>
+                              <p className="mt-1 font-mono text-[11px] text-ink-400">
+                                {formatTimecode(suggestion.start, { hours: 'auto' })} –{' '}
+                                {formatTimecode(suggestion.end, { hours: 'auto' })} ·{' '}
+                                {formatPreciseDuration(suggestion.duration)}
+                              </p>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-2">
+                              <span
+                                className="chip border-brand-400/25 bg-brand-500/10 font-mono text-[11px] text-brand-200"
+                                title="Engagement score"
+                              >
+                                {suggestion.score}
+                              </span>
+                              <Button size="sm" variant="secondary" onClick={() => applyHighlight(suggestion)}>
+                                Use clip
+                              </Button>
+                            </div>
+                          </div>
+                          {suggestion.hook ? (
+                            <p className="mt-2 text-[13px] leading-relaxed text-ink-200">
+                              “{suggestion.hook}”
+                            </p>
+                          ) : null}
+                          {suggestion.reason ? (
+                            <p className="mt-1.5 text-xs leading-relaxed text-ink-400">{suggestion.reason}</p>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
           {/* Manual timestamps */}
           {!isLive ? (
             <section className="panel p-4 sm:p-5" aria-label="Manual timestamps">
@@ -1225,6 +1510,37 @@ function EditorSession({ source }: { source: PublicSource }) {
               onChange={(mode) => setCaptionMode(mode)}
               ariaLabel="Caption mode"
             />
+
+            {!isLive ? (
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-brand-400/15 bg-brand-500/[0.06] px-3 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <p className="flex items-center gap-1.5 text-[13px] font-medium text-ink-100">
+                    <Captions className="h-3.5 w-3.5 text-brand-300" />
+                    Auto captions for this clip
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-ink-400">
+                    {canAutoCaption
+                      ? source.platform === 'youtube'
+                        ? 'Uses YouTube captions for this video (or your transcription service) and retimes the SRT to this clip range, starting at 00:00.'
+                        : 'Transcribes the selected clip range with your configured transcription service and retimes the SRT to start at 00:00.'
+                      : aiStatus
+                        ? 'Automatic captions need AI_TRANSCRIBE_BASE_URL + AI_TRANSCRIBE_API_KEY on the server, a YouTube video with captions, or an uploaded .srt.'
+                        : 'Checking caption sources…'}
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void handleGenerateSubtitles()}
+                  loading={captionsLoading}
+                  disabled={!canAutoCaption}
+                  icon={<Sparkles className="h-3.5 w-3.5" />}
+                  title="Generate clip-relative SRT captions for the selected start/end range"
+                >
+                  {captionsLoading ? 'Generating…' : 'Generate captions'}
+                </Button>
+              </div>
+            ) : null}
 
             {captionMode === 'text' ? (
               <div>

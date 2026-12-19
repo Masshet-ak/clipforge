@@ -12,6 +12,7 @@ A self-hosted clipping studio for **YouTube** and **Kick** livestreams and VODs.
 - [Architecture](#architecture)
 - [Quick start (local)](#quick-start-local)
 - [Configuration](#configuration)
+- [AI assistant (optional)](#ai-assistant-optional)
 - [How to upload to GitHub](#how-to-upload-to-github)
 - [How to deploy from GitHub](#how-to-deploy-from-github)
   - [Option A — Render Blueprint (recommended public URL)](#option-a--render-blueprint-recommended-public-url)
@@ -38,6 +39,7 @@ A self-hosted clipping studio for **YouTube** and **Kick** livestreams and VODs.
 - **Background render queue** — async jobs with FFmpeg, live progress, cancellation, concurrency limits, duplicate-job deduplication and clear error messages.
 - **Exports library** — stats, storage usage, posters, downloads (always as an attachment), per-clip delete and bulk cleanup.
 - **Settings & diagnostics** — tool checks (FFmpeg, ffprobe, yt-dlp, libass, storage, YouTube/Kick reachability), cleanup controls and editor defaults.
+- **AI assistant (optional)** — find ranked high-engagement moments from a transcript using a local Ollama model or any OpenAI-compatible endpoint, falling back automatically to transcript-based heuristics; generate clip-relative SRT captions from YouTube captions or an optional Whisper-compatible transcription service.
 - **One server process** — Express serves both the API and the built React app, so production deployment is a single container.
 
 ## Architecture
@@ -48,6 +50,7 @@ client/   React 18 + Vite 6 + Tailwind CSS 3 + TypeScript
           Preview: file <video>, HLS via hls.js, YouTube official IFrame API
 server/   Node.js + Express 4 + TypeScript (CommonJS)
           REST API, zod validation, rate limits, SSRF guards, async render queue
+          Optional AI: Ollama / OpenAI-compatible highlights, YouTube captions, Whisper transcription
           FFmpeg: crop / scale / zoom, drawtext caption, libass subtitles, H.264 + AAC
           yt-dlp and HLS capture for Kick live streams
 ```
@@ -132,6 +135,7 @@ On the other PC:
 Notes:
 
 - `.env`, `storage/` and logs are never included in the bundle; check before sharing a portable folder.
+- Optional AI uses Ollama running on that PC or a hosted provider configured in `.env` (tray → **Edit settings (.env)**). The bundle does not include Ollama or AI keys; YouTube captions, uploaded `.srt` files and transcript-based heuristic highlights work without any AI setup.
 - The ZIP is large because it carries Node.js, FFmpeg and yt-dlp. The local build is unsigned, so Windows SmartScreen may ask for confirmation (**More info → Run anyway**).
 - Bundled third-party software: Node.js (MIT), FFmpeg release essentials GPL build from gyan.dev, yt-dlp (Unlicense). See `README.txt` inside the bundle for links.
 - You can also build the portable ZIP in GitHub: **Actions → Build portable Windows app → Run workflow**, then download the `ClipForge-Portable-win64` artifact. The workflow also runs on `v*` tags.
@@ -164,11 +168,43 @@ All configuration is server-side. Copy `.env.example` to `.env`; browser code ne
 | `YTDLP_COOKIES_FILE` | – | Optional **server-side** path to a cookies file you are authorized to use. Not a workaround for bot checks or access controls; never commit it. |
 | `ALLOW_DIRECT_URL` | `true` | Allow direct MP4/HLS URL imports. |
 | `ALLOW_PRIVATE_MEDIA_URLS` | `false` | Keep `false` on public deployments to block SSRF to private networks. |
+| `AI_PROVIDER` | `auto` | AI text provider: `auto` probes local Ollama unless `AI_BASE_URL`/`AI_API_KEY` is set; `ollama`, `openai` or `off`. |
+| `AI_BASE_URL` | – | Ollama root URL (no `/v1`), or an OpenAI-compatible base URL ending in `/v1`. |
+| `AI_API_KEY` | – | Server-side key for an OpenAI-compatible text provider. Never sent to the browser. |
+| `AI_MODEL` | auto | Chat model name. Empty auto-picks an installed Ollama model; OpenAI defaults to `gpt-4o-mini`. |
+| `AI_TIMEOUT_SECONDS` | `240` | Timeout for one AI text-model request. |
+| `AI_MAX_ANALYZE_MINUTES` | `30` | Longest range sent for highlight analysis in one request (2–240). |
+| `AI_CAPTION_LANG` | `en` | Default language requested from YouTube captions and transcription. |
+| `AI_TRANSCRIBE_BASE_URL` | – | Optional Whisper-compatible transcription base URL (for example `https://api.openai.com/v1` or a local faster-whisper server). |
+| `AI_TRANSCRIBE_API_KEY` | – | Key for the transcription endpoint. With only this set (no base URL), requests target OpenAI. |
+| `AI_TRANSCRIBE_MODEL` | `whisper-1` | Transcription model name. |
+| `AI_TRANSCRIBE_TIMEOUT_MINUTES` | `10` | Timeout for one transcription request. |
 | `CAPTION_FONT` | `DejaVu Sans` (Linux) / `Arial` (Windows) | Font used for captions and subtitles; must exist on the host. |
 | `BASIC_AUTH_USER` / `BASIC_AUTH_PASS` | – | Optional HTTP Basic auth for the whole app (health check stays public). |
 | `RATE_LIMIT_DISABLED` | `false` | Only set `true` for tests/local development. |
 
 No API keys, cookies, tokens or credentials are included in this repository. `.gitignore` excludes `.env`, cookie files, `storage/`, `node_modules/` and build output.
+
+## AI assistant (optional)
+
+ClipForge's editor can rank highlight moments and generate SRT captions. Both features are optional: with no AI text provider, highlights still run from transcript pacing and hook keywords, and captions can always be uploaded as `.srt`.
+
+### Transcript sources
+
+1. **SRT in the editor** — when Subtitles (.srt) is active with valid cues, highlight analysis uses those cues (treated as relative to the clip start).
+2. **YouTube captions** — for YouTube sources, yt-dlp fetches manual captions first, then auto-generated captions in `AI_CAPTION_LANG`. It respects `YTDLP_COOKIES_FILE` and still surfaces bot-check, private, age and membership errors instead of bypassing them.
+3. **Whisper-compatible transcription** — for uploads, Kick recordings, direct URLs, or YouTube videos without captions. Set `AI_TRANSCRIBE_BASE_URL` (for example `https://api.openai.com/v1` or a local faster-whisper/Whisper server), `AI_TRANSCRIBE_API_KEY`, and optionally `AI_TRANSCRIBE_MODEL` (default `whisper-1`). ClipForge extracts the selected range as 16 kHz mono MP3 with FFmpeg and sends `POST {base}/audio/transcriptions`. `verbose_json` is requested first with an automatic `srt` retry. For the official OpenAI endpoint, `AI_API_KEY` is reused when no transcription key is set, and with only `AI_TRANSCRIBE_API_KEY` set (no base URL) requests target `https://api.openai.com/v1`.
+
+### Text model (highlight ranking)
+
+- **Local Ollama (default):** run Ollama and `ollama pull qwen3.5:4b` (any chat model works; ClipForge picks an installed model when `AI_MODEL` is empty). With `AI_PROVIDER=auto` and no `AI_BASE_URL`/`AI_API_KEY`, ClipForge probes `http://127.0.0.1:11434/api/tags`. Native `/api/chat` is called with `think:false` and a JSON format so reasoning models answer quickly; if an endpoint rejects `think`, it retries without it. CPU-only inference can still be slow — lower `AI_MAX_ANALYZE_MINUTES` or raise `AI_TIMEOUT_SECONDS` (default 240).
+- **Remote Ollama:** set `AI_PROVIDER=ollama`, `AI_BASE_URL=http://host:11434`, and optionally `AI_MODEL`.
+- **OpenAI or any OpenAI-compatible API:** set `AI_PROVIDER=openai` (or `auto`), `AI_BASE_URL` (for example `https://api.openai.com/v1`, OpenRouter, Groq, LM Studio, vLLM), `AI_API_KEY`, and `AI_MODEL`. Keys are read only by the server and are never returned by status endpoints or included in the client bundle. For Ollama's own OpenAI-compatible `/v1` endpoint, prefer `AI_PROVIDER=ollama` with `AI_BASE_URL` and `AI_MODEL`.
+- **Turn it off:** `AI_PROVIDER=off`.
+
+In the editor, **Find highlights** analyzes the whole video or the selected range. The server caps analysis at `AI_MAX_ANALYZE_MINUTES` and 24,000 transcript characters per request, ranks up to 6 moments, clamps suggestions to the analyzed range, and returns a title, opening hook, short reason and 1–100 score. **Use clip** loads a suggestion into the timeline. If the model is unavailable, times out, or returns unusable JSON, ClipForge falls back to transcript-based heuristic picks (hook keywords, pacing, sentence flow) and explains why in the response note.
+
+**Generate captions** runs on the current clip range, uses YouTube captions or transcription, shifts cue times so the SRT starts at `00:00`, clamps cues to the clip and `MAX_CLIP_SECONDS`, and loads the result into Subtitles (.srt) where it can be edited before rendering. AI highlight analysis and automatic captions are unavailable for live captures; use the VOD or an upload. Settings shows live AI status (text model, transcription, yt-dlp captions) and diagnostics include optional AI rows. `/api/ai/*` requests share a 30/minute per-IP rate limit. On Render (datacenter IPs), YouTube caption requests can still hit the platform bot check — configure a hosted transcription endpoint for uploaded recordings there.
 
 ## How to upload to GitHub
 
@@ -328,6 +364,9 @@ All errors use `{ "error": { "code", "message", "hint?" } }`.
 | `GET` | `/api/jobs` | Recent jobs (`?active=1` for queued/running only). |
 | `GET` | `/api/jobs/:id` | Poll job status, progress stage, result or error. |
 | `POST` | `/api/jobs/:id/cancel` | Cancel a queued/running job. |
+| `GET` | `/api/ai/status` | AI provider status: text model, transcription, yt-dlp YouTube captions and limits. |
+| `POST` | `/api/ai/highlights` | `{ sourceId, start?, end?, srt?, maxSuggestions? }` → ranked highlight suggestions with AI or heuristic fallback. |
+| `POST` | `/api/ai/subtitles` | `{ sourceId, start?, end?, language? }` → clip-relative SRT `{ srt, cueCount, source, language, duration }`. |
 
 `POST /api/clips` payload:
 
@@ -358,6 +397,10 @@ All errors use `{ "error": { "code", "message", "hint?" } }`.
 - `zoom`: `1`–`4`; `offsetX` / `offsetY`: `0`–`1` (crop centre, `0.5` is centred).
 - For live sources, send `liveCaptureSeconds` (5–300; the server records that many seconds in real time). `start`/`end` are still required by the schema; use `start: 0, end: liveCaptureSeconds`.
 
+`POST /api/ai/highlights` returns `{ suggestions: [{ id, start, end, duration, title, hook, reason, score, source }], mode: "ai" | "heuristic", provider?, model?, analyzed: { start, end, truncated }, note? }`. Suggestion times are absolute source seconds; an `srt` body field is treated as relative to `start`.
+
+`POST /api/ai/subtitles` returns `{ srt, cueCount, source: "youtube" | "transcription", language, duration }` with cue timestamps shifted so the clip range starts at `00:00`.
+
 ## Platform notes: YouTube & Kick
 
 ClipForge is built for creators clipping **their own streams, content they have permission to reuse, and publicly accessible media**. It does not bypass DRM, paywalls, logins, memberships or access controls.
@@ -385,8 +428,9 @@ ClipForge is built for creators clipping **their own streams, content they have 
 
 - **Validation everywhere**: zod schemas on the server, URL parsing with scheme checks, upload extension checks, `start < end`, duration vs. source length, clip length, aspect, zoom, crop offsets, caption colour/size and SRT size limits.
 - **SSRF protection**: direct URL imports and remote probes resolve DNS and block private/loopback/link-local addresses unless `ALLOW_PRIVATE_MEDIA_URLS=true` is explicitly set.
-- **Rate limits** (per IP, in-memory): global API 1200/min, resolve 40/min, uploads 20 per 10 minutes, renders 30/min, diagnostics 6/min.
+- **Rate limits** (per IP, in-memory): global API 1200/min, resolve 40/min, uploads 20 per 10 minutes, renders 30/min, diagnostics 6/min, AI 30/min.
 - **Queue**: up to `MAX_CONCURRENT_JOBS` renders run at once; duplicates of an active render (same source, cut, format, crop, captions and title) are deduplicated to the same job.
+- **AI safety**: AI providers are optional and server-side only. Suggestion ranges are validated and clamped to the analyzed window, transcript timestamps come only from the supplied SRT, YouTube captions or transcription, and provider failures fall back to heuristics with a clear note. Prompts never include server secrets.
 - **Failures**: FFmpeg/yt-dlp errors become friendly messages with a `hint` and code; temp job folders are deleted in `finally`; canceled jobs are aborted and never produce exports.
 - **Cleanup**: temp files older than 2 hours, stale sources after `SOURCE_TTL_HOURS`, and old clips after `CLIP_TTL_DAYS` (if non-zero) are removed on a schedule and at startup. Settings → Maintenance can trigger cleanup or wipe cached data manually.
 - **Security headers**: Helmet with a production CSP that allows only self, YouTube IFrame, Google Fonts and HTTPS media/thumbnails; no secrets or server paths are returned in API payloads.
@@ -428,8 +472,8 @@ The GitHub **CI** workflow runs typecheck, build, starts the production server, 
 │   └── src/
 │       ├── app.ts, index.ts, config.ts, types.ts
 │       ├── lib/                       # errors, exec, http, logger, net/SSRF, rateLimit, urls, zod schemas
-│       ├── routes/                    # sources, jobs/clips, system
-│       └── services/                  # ffmpeg, jobs queue, sources, youtube, kick, clips, storage, system
+│       ├── routes/                    # sources, jobs/clips, system, ai
+│       └── services/                  # ffmpeg, jobs queue, sources, youtube, kick, clips, storage, system, ai
 ├── scripts/
 │   ├── smoke-test.mjs
 │   ├── build-desktop.ps1              # compile the Windows launcher with csc.exe

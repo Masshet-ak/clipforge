@@ -9,6 +9,7 @@ import { config } from './config';
 import { AppError, errorBody, isAppError } from './lib/errors';
 import { log } from './lib/logger';
 import { rateLimit } from './lib/rateLimit';
+import { aiRouter } from './routes/ai';
 import { clipsRouter } from './routes/jobs';
 import { sourcesRouter } from './routes/sources';
 import { systemRouter } from './routes/system';
@@ -113,9 +114,11 @@ export function createApp() {
   app.use('/api/sources/kick-live', rateLimit('resolve', 40, 60_000));
   app.use('/api/sources/upload', rateLimit('upload', 20, 10 * 60_000));
   app.post('/api/clips', rateLimit('render', 30, 60_000));
+  app.use('/api/ai', rateLimit('ai', 30, 60_000));
   app.post('/api/system/diagnostics', rateLimit('diagnostics', 6, 60_000));
 
   app.use('/api/sources', sourcesRouter);
+  app.use('/api/ai', aiRouter);
   app.use('/api', clipsRouter);
   app.use('/api', systemRouter);
 

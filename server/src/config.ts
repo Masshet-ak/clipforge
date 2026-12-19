@@ -49,6 +49,11 @@ if (mediaModeRaw !== 'auto' && mediaModeRaw !== 'off') {
   throw new Error('YOUTUBE_MEDIA_MODE must be either "auto" or "off".');
 }
 
+const aiProviderRaw = envString('AI_PROVIDER', 'auto').toLowerCase();
+if (!['auto', 'ollama', 'openai', 'off'].includes(aiProviderRaw)) {
+  throw new Error('AI_PROVIDER must be one of: auto, ollama, openai, off.');
+}
+
 const basicAuthUser = envString('BASIC_AUTH_USER');
 const basicAuthPass = envString('BASIC_AUTH_PASS');
 if (Boolean(basicAuthUser) !== Boolean(basicAuthPass)) {
@@ -95,6 +100,20 @@ export const config = {
   allowPrivateMediaUrls: envBool('ALLOW_PRIVATE_MEDIA_URLS', false),
 
   captionFont: envString('CAPTION_FONT') || (process.platform === 'win32' ? 'Arial' : 'DejaVu Sans'),
+
+  // AI assistant (optional). Text generation defaults to a local Ollama server when
+  // reachable; any OpenAI-compatible chat endpoint can be used instead.
+  aiProvider: aiProviderRaw as 'auto' | 'ollama' | 'openai' | 'off',
+  aiBaseUrl: envString('AI_BASE_URL'),
+  aiApiKey: envString('AI_API_KEY'),
+  aiModel: envString('AI_MODEL'),
+  aiTimeoutMs: envInt('AI_TIMEOUT_SECONDS', 240, 10, 900) * 1000,
+  aiMaxAnalyzeSeconds: envInt('AI_MAX_ANALYZE_MINUTES', 30, 2, 240) * 60,
+  aiCaptionLang: envString('AI_CAPTION_LANG', 'en') || 'en',
+  aiTranscribeBaseUrl: envString('AI_TRANSCRIBE_BASE_URL'),
+  aiTranscribeApiKey: envString('AI_TRANSCRIBE_API_KEY'),
+  aiTranscribeModel: envString('AI_TRANSCRIBE_MODEL', 'whisper-1') || 'whisper-1',
+  aiTranscribeTimeoutMs: envInt('AI_TRANSCRIBE_TIMEOUT_MINUTES', 10, 1, 60) * 60 * 1000,
 
   basicAuth:
     basicAuthUser && basicAuthPass ? { user: basicAuthUser, pass: basicAuthPass } : null,

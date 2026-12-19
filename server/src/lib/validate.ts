@@ -46,3 +46,33 @@ export const clipSchema = z
   });
 
 export type ClipRequest = z.infer<typeof clipSchema>;
+
+const languageSchema = z
+  .string()
+  .trim()
+  .regex(/^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})?$/, 'Use a language code like en or en-US.');
+
+export const aiHighlightsSchema = z
+  .object({
+    sourceId: z.string().uuid(),
+    start: z.number().min(0).max(86400).optional(),
+    end: z.number().min(0).max(86400).optional(),
+    srt: z.string().max(262144).optional(),
+    maxSuggestions: z.number().int().min(1).max(8).optional(),
+  })
+  .refine((value) => value.start === undefined || value.end === undefined || value.end > value.start, {
+    message: 'End time must be after the start time.',
+    path: ['end'],
+  });
+
+export const aiSubtitlesSchema = z
+  .object({
+    sourceId: z.string().uuid(),
+    start: z.number().min(0).max(86400).optional(),
+    end: z.number().min(0).max(86400).optional(),
+    language: languageSchema.optional(),
+  })
+  .refine((value) => value.start === undefined || value.end === undefined || value.end > value.start, {
+    message: 'End time must be after the start time.',
+    path: ['end'],
+  });

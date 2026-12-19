@@ -3,6 +3,7 @@ import { asyncHandler } from '../lib/errors';
 import { cleanupExpiredClips, clipStats } from '../services/clips';
 import { activeJobCount, hasActiveJobForSource, pruneJobs } from '../services/jobs';
 import { cleanupSources, listSources } from '../services/sources';
+import { getAiStatus } from '../services/ai';
 import { getDiskStats } from '../services/storage';
 import { getSystemStatus, runDiagnostics } from '../services/system';
 
@@ -18,7 +19,29 @@ systemRouter.get(
 systemRouter.post(
   '/system/diagnostics',
   asyncHandler(async (_req, res) => {
-    res.json({ results: await runDiagnostics() });
+    const results = await runDiagnostics();
+    try {
+      const ai = await getAiStatus();
+      results.push({
+        id: 'ai-text',
+        label: 'AI text assistant (optional)',
+        ok: ai.text.provider === 'none' ? true : ai.text.available,
+        detail: ai.text.available
+          ? `${ai.text.label}${ai.text.local ? ' (local)' : ''}`
+          : ai.text.reason || 'Not configured — transcript-based highlights will be used.',
+      });
+      results.push({
+        id: 'ai-transcription',
+        label: 'AI transcription (optional)',
+        ok: true,
+        detail: ai.transcription.available
+          ? ai.transcription.label
+          : ai.transcription.reason || 'Not configured — upload an .srt or use YouTube captions.',
+      });
+    } catch {
+      /* AI status is optional for diagnostics. */
+    }
+    res.json({ results });
   }),
 );
 

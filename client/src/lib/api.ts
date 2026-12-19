@@ -1,4 +1,9 @@
 import type {
+  AiHighlightsRequest,
+  AiHighlightsResult,
+  AiStatus,
+  AiSubtitlesRequest,
+  AiSubtitleResult,
   ClipRequestPayload,
   DiagnosticResult,
   PublicClip,
@@ -175,6 +180,13 @@ export const api = {
   listJobs: () => request<{ jobs: PublicJob[] }>('/jobs'),
   getJob: (id: string) => request<{ job: PublicJob }>(`/jobs/${encodeURIComponent(id)}`),
   cancelJob: (id: string) => request<{ job: PublicJob }>(`/jobs/${encodeURIComponent(id)}/cancel`, { body: {} }),
+
+  // AI assistant
+  getAiStatus: () => request<{ ai: AiStatus }>('/ai/status'),
+  suggestHighlights: (payload: AiHighlightsRequest) =>
+    request<AiHighlightsResult>('/ai/highlights', { body: payload }),
+  generateSubtitles: (payload: AiSubtitlesRequest) =>
+    request<AiSubtitleResult>('/ai/subtitles', { body: payload }),
 
   // System
   getStatus: () => request<{ status: SystemStatus }>('/system/status'),
