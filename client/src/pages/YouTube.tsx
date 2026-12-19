@@ -278,10 +278,10 @@ export default function YouTubePage() {
               <li className="flex gap-2">
                 <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-ink-400" />
                 <span>
-                  <span className="font-medium text-ink-100">Datacenter IPs get bot checks.</span> YouTube often asks
-                  cloud servers to “confirm you’re not a bot”. Set{' '}
-                  <span className="font-mono text-[11px] text-ink-200">YOUTUBE_API_KEY</span> for reliable metadata, or
-                  use an authorized cookies file on a server you control. Otherwise upload your own recording.
+                  <span className="font-medium text-ink-100">Cloud servers get bot checks.</span> YouTube often asks
+                  datacenter hosts like Render to “confirm you’re not a bot”. ClipForge never bypasses that check. You
+                  can still preview here; to render clips on a cloud host, upload your own recording. Running ClipForge
+                  on your own PC allows direct YouTube clipping.
                 </span>
               </li>
             </ul>
@@ -292,7 +292,7 @@ export default function YouTubePage() {
               </Link>
               <Link to="/settings" className="btn btn-ghost btn-sm">
                 <Info className="h-3.5 w-3.5" />
-                API & cookies setup
+                Server setup & diagnostics
               </Link>
             </div>
           </section>

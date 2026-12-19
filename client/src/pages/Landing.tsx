@@ -158,7 +158,7 @@ const DO_LIST = [
   'Clip Kick VODs and live streams from their public HLS playlists',
   'Accept your own uploads and direct MP4 / HLS links',
   'Burn in text captions and SRT subtitles on the server with FFmpeg',
-  'Keep API keys and optional cookies files server-side only',
+  'Keep API keys server-side only',
 ];
 
 const DONT_LIST = [
@@ -172,11 +172,11 @@ const DONT_LIST = [
 const FAQS = [
   {
     q: 'Do I need API keys or accounts to use ClipForge?',
-    a: 'No. YouTube and Kick resolution work without any keys. An optional YouTube Data API key (YOUTUBE_API_KEY) makes metadata more reliable from cloud servers, and an optional cookies file on your own server can help yt-dlp on networks where YouTube asks for a sign-in check. Neither is required to self-host.',
+    a: 'No. YouTube and Kick resolution work without any keys. An optional YouTube Data API key (YOUTUBE_API_KEY) makes metadata more reliable from cloud servers. It is not required to self-host.',
   },
   {
     q: 'Why does YouTube sometimes fail from a server?',
-    a: 'YouTube may ask datacenter IP addresses to confirm they are not a bot, or require sign-in for some videos. ClipForge never bypasses those checks. When it happens, the editor shows the exact error and you can add an official API key for metadata, point YTDLP_COOKIES_FILE at an authorized cookies file, or import a recording you own instead.',
+    a: 'YouTube may ask datacenter IP addresses to confirm they are not a bot. ClipForge never bypasses that check. On cloud hosts like Render, the official preview still works, but rendering needs an uploaded recording. Run ClipForge on your own PC to clip public YouTube videos directly, or upload a recording you own instead.',
   },
   {
     q: 'Can I clip Kick livestreams as well as VODs?',

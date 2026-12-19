@@ -41,7 +41,7 @@ const ENV_NOTES: Array<{ name: string; description: string; fallback: string }> 
   { name: 'MAX_CONCURRENT_JOBS', description: 'How many FFmpeg renders can run at the same time.', fallback: '2' },
   { name: 'SOURCE_TTL_HOURS', description: 'Age after which unused cached sources are cleaned up.', fallback: '72' },
   { name: 'YOUTUBE_API_KEY', description: 'Optional official YouTube Data API key for reliable metadata.', fallback: 'not set' },
-  { name: 'YTDLP_COOKIES_FILE', description: 'Optional path to an authorized cookies file on a server you control.', fallback: 'not set' },
+  { name: 'YTDLP_COOKIES_FILE', description: 'Optional path to a cookies file you are authorized to use (server-side only).', fallback: 'not set' },
   { name: 'YOUTUBE_MEDIA_MODE', description: '“auto” allows server-side yt-dlp segment downloads; “off” disables them.', fallback: 'auto' },
   { name: 'ALLOW_DIRECT_URL', description: 'Allow importing direct MP4 / HLS links.', fallback: 'true' },
   { name: 'ALLOW_PRIVATE_MEDIA_URLS', description: 'Allow direct URLs that resolve to private or loopback addresses.', fallback: 'false' },
@@ -312,11 +312,12 @@ export default function SettingsPage() {
             <div className="mt-5 rounded-xl border border-white/[0.06] bg-ink-950/50 p-4">
               <p className="text-[13px] font-semibold text-ink-100">Why might YouTube rendering fail on a server?</p>
               <p className="mt-1 text-xs leading-relaxed text-ink-400">
-                YouTube sometimes asks cloud/datacenter IP addresses to confirm they are not a bot. ClipForge never
-                bypasses that check. If you hit it, add an official <span className="font-mono text-ink-300">YOUTUBE_API_KEY</span>{' '}
-                for metadata, point <span className="font-mono text-ink-300">YTDLP_COOKIES_FILE</span> at a cookies file
-                exported from a session you control, or upload a recording / use a direct link instead. The exact error
-                from yt-dlp is shown in the editor so you always know what happened.
+                YouTube asks cloud/datacenter IP addresses to confirm they are not a bot. ClipForge never bypasses
+                that check. On cloud hosts such as Render you can still preview the video, but rendering from a
+                YouTube link is blocked — upload your own recording instead. Running ClipForge on your own PC allows
+                direct YouTube clipping. A <span className="font-mono text-ink-300">YOUTUBE_API_KEY</span> improves
+                metadata (title, thumbnail, duration) only; it does not unlock media downloads. The exact yt-dlp error
+                is shown in the editor.
               </p>
             </div>
           </section>

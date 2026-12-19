@@ -113,7 +113,7 @@ All configuration is server-side. Copy `.env.example` to `.env`; browser code ne
 | `YTDLP_PATH` | auto-detect | Binary or command override for yt-dlp. |
 | `YOUTUBE_API_KEY` | – | Optional official YouTube Data API v3 key for reliable metadata. |
 | `YOUTUBE_MEDIA_MODE` | `auto` | `auto` lets yt-dlp download authorized segments; `off` disables server-side YouTube media extraction (metadata + upload flow still work). |
-| `YTDLP_COOKIES_FILE` | – | Optional **server-side** path to a cookies file you are authorized to use. Never commit it. |
+| `YTDLP_COOKIES_FILE` | – | Optional **server-side** path to a cookies file you are authorized to use. Not a workaround for bot checks or access controls; never commit it. |
 | `ALLOW_DIRECT_URL` | `true` | Allow direct MP4/HLS URL imports. |
 | `ALLOW_PRIVATE_MEDIA_URLS` | `false` | Keep `false` on public deployments to block SSRF to private networks. |
 | `CAPTION_FONT` | `DejaVu Sans` (Linux) / `Arial` (Windows) | Font used for captions and subtitles; must exist on the host. |
@@ -182,6 +182,7 @@ The repository contains [`render.yaml`](render.yaml), which tells Render to buil
 What happens on Render:
 
 - The image installs FFmpeg, ffprobe, yt-dlp, DejaVu fonts and gosu, builds the client + server, and serves everything from one container on Render's `$PORT`.
+- **YouTube & Kick cloud-IP limits:** Render uses datacenter IPs. YouTube usually answers yt-dlp with a "confirm you're not a bot" check, and Kick's Cloudflare protection often returns HTTP 403 for page requests. Those are platform-side blocks that ClipForge does not bypass. On Render you can still preview YouTube through the official player and upload your own recordings to render clips. For direct YouTube/Kick link clipping, run ClipForge on your own PC — see [Platform notes](#platform-notes-youtube--kick). Upgrading the Render plan does not change the IP and will not lift these blocks.
 - **Free plan caveat:** storage is ephemeral, so uploads and exports disappear when the service restarts or spins down, and free services sleep after inactivity (the first visit may take ~30–60 seconds to wake). Free instances also have limited CPU/RAM, so long renders can be interrupted — keep the page open while rendering and prefer short clips or medium quality. For persistent exports, upgrade the instance (for example by choosing a paid instance type in the dashboard or changing `plan` in `render.yaml`) and uncomment the `disk:` block in `render.yaml` (mount path `/data`).
 - Small instances have limited RAM. If large clips fail with memory/OOM errors, lower `MAX_CONCURRENT_JOBS` to `1` and reduce `MAX_CLIP_SECONDS` in the Render dashboard's environment variables.
 - Render redeploys automatically whenever you push to `main`.
@@ -318,11 +319,11 @@ ClipForge is built for creators clipping **their own streams, content they have 
 - Resolution accepts `youtube.com/watch?v=…`, `youtu.be/…`, `/shorts/…`, `/live/…` and `/embed/…`.
 - Metadata order: official YouTube Data API v3 (when `YOUTUBE_API_KEY` is set) → yt-dlp → public oEmbed. No API key is required.
 - Preview always uses the official YouTube IFrame player (`https://www.youtube.com/embed/…`). If the uploader disables embedding or the video is unavailable, the server returns a clear error telling you so.
-- Exports are downloaded by yt-dlp in `YOUTUBE_MEDIA_MODE=auto`. YouTube may ask datacenter IPs to confirm they are not a bot, or require sign-in for some videos. ClipForge never works around those checks. If that happens:
-  - set `YOUTUBE_API_KEY` for metadata;
-  - optionally point `YTDLP_COOKIES_FILE` at a cookies file you are authorized to use on your own server (never commit it; never share it with the browser);
-  - or upload a recording you own through **Import → Upload**.
-- `YOUTUBE_MEDIA_MODE=off` disables server-side YouTube media downloads entirely while keeping metadata and upload/import flows.
+- Exports are downloaded by yt-dlp in `YOUTUBE_MEDIA_MODE=auto`. On datacenter/cloud IPs (including Render), YouTube typically asks yt-dlp to "confirm you're not a bot". ClipForge never works around that check. When it happens:
+  - the video stays preview-only in the editor (the official YouTube player still works);
+  - upload a recording you own through **Import → Upload** to render clips on that host;
+  - or run ClipForge on your own PC/home connection, where direct clipping of public YouTube videos works.
+- `YOUTUBE_API_KEY` improves metadata reliability (title, thumbnail, duration) and does not bypass the media check. `YOUTUBE_MEDIA_MODE=off` disables server-side YouTube media downloads entirely while keeping metadata and upload/import flows.
 
 ### Kick
 
@@ -330,7 +331,7 @@ ClipForge is built for creators clipping **their own streams, content they have 
 - Channel pages show live status, follower/viewer info and up to 30 recent public VODs from Kick's public web endpoints.
 - VODs are probed and clipped directly from their HLS playlists; previews use `hls.js`.
 - `POST /api/sources/kick-live` records the next N seconds of a live HLS stream in real time and then renders it like any other clip.
-- Kick's web endpoints are unofficial and can change or rate-limit requests. When they do, ClipForge returns a clear error and you can still use **Import → From URL** with a fresh direct HLS/MP4 URL, or upload the recording. Clip links (`kick.com/.../clips/...`) are intentionally rejected with guidance to use a VOD or channel link.
+- Kick's web endpoints are unofficial and can change, rate-limit, or return HTTP 403 to datacenter IPs (including Render) via Cloudflare. When that happens, upload your own recording or run ClipForge on your own PC; **Import → From URL** works with any public direct HLS/MP4 link that is not tied to a browser session. Clip links (`kick.com/.../clips/...`) are intentionally rejected with guidance to use a VOD or channel link.
 
 ## Limits, cleanup and safety
 

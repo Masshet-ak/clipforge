@@ -74,8 +74,8 @@ export function mapYtDlpError(raw: string): AppError {
     return new AppError(
       422,
       'YOUTUBE_BOT_CHECK',
-      'YouTube asked this server to verify it is not a bot.',
-      'YouTube blocks some datacenter IPs for media access. Set YOUTUBE_API_KEY for reliable metadata, provide your own authorized YTDLP_COOKIES_FILE if you are permitted to do so, or upload your own recording of the video.',
+      'YouTube asked this server to verify it is not a bot, so YouTube media cannot be fetched from this server.',
+      'This normally happens on cloud/datacenter hosts such as Render. You can still preview the video here. To render clips, upload your own recording (Import → Upload), or run ClipForge on your own PC where YouTube allows the request.',
     );
   }
   if (text.includes('private video')) {

@@ -804,7 +804,7 @@ function EditorSession({ source }: { source: PublicSource }) {
       {source.warnings.length > 0 ? (
         <Callout
           tone={source.clipEnabled ? 'info' : 'warn'}
-          title={source.clipEnabled ? 'Notes about this source' : 'Rendering is not available for this source'}
+          title={source.clipEnabled ? 'Notes about this source' : 'Rendering is not available on this server'}
         >
           <ul className="space-y-1.5">
             {source.warnings.map((warning, index) => (
@@ -816,9 +816,9 @@ function EditorSession({ source }: { source: PublicSource }) {
           </ul>
           {!source.clipEnabled ? (
             <div className="mt-3 flex flex-wrap gap-2">
-              <Link to="/import" className="btn btn-secondary btn-sm">
+              <Link to="/import?tab=upload" className="btn btn-secondary btn-sm">
                 <Upload className="h-3.5 w-3.5" />
-                Upload your own recording
+                Upload your own recording instead
               </Link>
               <Link to="/settings" className="btn btn-ghost btn-sm">
                 Check server setup
