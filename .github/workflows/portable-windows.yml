@@ -1,0 +1,45 @@
+name: Build portable Windows app
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  portable-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build client and server
+        run: npm run build
+
+      - name: Build Windows launcher
+        run: npm run desktop:build
+        shell: powershell
+
+      - name: Build portable package
+        run: npm run portable:build
+        shell: powershell
+
+      - name: Upload portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClipForge-Portable-win64
+          path: dist-portable/ClipForge-Portable-win64.zip
+          if-no-files-found: error
+          retention-days: 14

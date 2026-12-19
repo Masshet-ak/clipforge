@@ -53,3 +53,4 @@ desktop.ini
 
 # Windows desktop launcher build output
 /ClipForge.exe
+/dist-portable/

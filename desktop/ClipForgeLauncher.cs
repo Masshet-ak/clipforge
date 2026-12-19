@@ -134,6 +134,18 @@ namespace ClipForgeLauncher
             psi.EnvironmentVariables["PORT"] = "8787";
             psi.EnvironmentVariables["STORAGE_DIR"] = Path.Combine(_root, "storage");
 
+            // Prefer tools bundled with a portable build, then fall back to PATH / .env.
+            string binDir = Path.Combine(_root, "bin");
+            string runtimeDir = Path.Combine(_root, "runtime");
+            string ffmpeg = Path.Combine(binDir, "ffmpeg.exe");
+            string ffprobe = Path.Combine(binDir, "ffprobe.exe");
+            string ytdlp = Path.Combine(binDir, "yt-dlp.exe");
+            if (File.Exists(ffmpeg)) psi.EnvironmentVariables["FFMPEG_PATH"] = ffmpeg;
+            if (File.Exists(ffprobe)) psi.EnvironmentVariables["FFPROBE_PATH"] = ffprobe;
+            if (File.Exists(ytdlp)) psi.EnvironmentVariables["YTDLP_PATH"] = ytdlp;
+            string existingPath = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+            psi.EnvironmentVariables["PATH"] = binDir + ";" + runtimeDir + ";" + existingPath;
+
             try
             {
                 _server = new Process();
@@ -174,6 +186,9 @@ namespace ClipForgeLauncher
 
         private static string FindNode()
         {
+            string bundled = Path.Combine(_root, "runtime", "node.exe");
+            if (File.Exists(bundled)) return bundled;
+
             string path = Environment.GetEnvironmentVariable("PATH");
             if (!string.IsNullOrEmpty(path))
             {
@@ -240,6 +255,10 @@ namespace ClipForgeLauncher
             menu.Items.Add("Open server log", null, delegate
             {
                 OpenFile(_logPath);
+            });
+            menu.Items.Add("Edit settings (.env)", null, delegate
+            {
+                OpenSettingsFile();
             });
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(_ownsServer ? "Stop server and exit" : "Exit", null, delegate
@@ -328,6 +347,28 @@ namespace ClipForgeLauncher
             catch (Exception ex)
             {
                 AppendLog("Could not open log: " + ex.Message);
+            }
+        }
+
+        private static void OpenSettingsFile()
+        {
+            try
+            {
+                string envPath = Path.Combine(_root, ".env");
+                string examplePath = Path.Combine(_root, ".env.example");
+                if (!File.Exists(envPath) && File.Exists(examplePath))
+                {
+                    File.Copy(examplePath, envPath);
+                }
+                if (!File.Exists(envPath))
+                {
+                    File.WriteAllText(envPath, "# Optional local settings" + Environment.NewLine + "YOUTUBE_API_KEY=" + Environment.NewLine);
+                }
+                Process.Start("notepad.exe", "\"" + envPath + "\"");
+            }
+            catch (Exception ex)
+            {
+                AppendLog("Could not open settings: " + ex.Message);
             }
         }
 

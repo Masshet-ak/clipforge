@@ -104,6 +104,38 @@ npm run desktop:build
 - This runs on your PC's network, so direct YouTube/Kick clipping works where those platforms allow your connection. It does not change Render's datacenter-IP limits.
 - Launcher source: `desktop/ClipForgeLauncher.cs`; build script: `scripts/build-desktop.ps1`.
 
+### Portable build for another Windows PC
+
+The launcher above needs Node.js, FFmpeg and yt-dlp installed. To run on another Windows 10/11 x64 PC without installing anything, build the portable bundle:
+
+```powershell
+npm ci
+npm run build
+npm run desktop:build
+npm run portable:build
+```
+
+Outputs:
+
+- `dist-portable/ClipForge-Portable/` — ready-to-run folder
+- `dist-portable/ClipForge-Portable-win64.zip` — copy this to the other PC
+
+The script downloads and bundles Node.js 22 LTS, an FFmpeg/FFprobe release-essentials build with `libass`, `libx264` and `aac`, `yt-dlp.exe`, production-only server dependencies, the built client/server and `ClipForge.exe`. Downloads are cached in `%TEMP%\clipforge-portable-cache` between builds and resume if interrupted. If you already have the tools locally, pass `-FfmpegDir <folder with ffmpeg.exe + ffprobe.exe>` and/or `-YtDlpExe <path to yt-dlp.exe>` (or set `CLIPFORGE_FFMPEG_DIR` / `CLIPFORGE_YTDLP_EXE`) to skip those downloads.
+
+On the other PC:
+
+1. Extract `ClipForge-Portable-win64.zip` to a writable folder.
+2. Run `ClipForge.exe`. No Node.js, Python, FFmpeg or yt-dlp installation is needed.
+3. Optional: right-click the tray icon → **Edit settings (.env)** to add `YOUTUBE_API_KEY`, then restart ClipForge.
+4. Exports, uploads and settings stay inside that folder's `storage\` directory. Delete the folder to remove the app and its data.
+
+Notes:
+
+- `.env`, `storage/` and logs are never included in the bundle; check before sharing a portable folder.
+- The ZIP is large because it carries Node.js, FFmpeg and yt-dlp. The local build is unsigned, so Windows SmartScreen may ask for confirmation (**More info → Run anyway**).
+- Bundled third-party software: Node.js (MIT), FFmpeg release essentials GPL build from gyan.dev, yt-dlp (Unlicense). See `README.txt` inside the bundle for links.
+- You can also build the portable ZIP in GitHub: **Actions → Build portable Windows app → Run workflow**, then download the `ClipForge-Portable-win64` artifact. The workflow also runs on `v*` tags.
+
 ## Configuration
 
 All configuration is server-side. Copy `.env.example` to `.env`; browser code never receives secrets.
@@ -379,7 +411,8 @@ The GitHub **CI** workflow runs typecheck, build, starts the production server, 
 ├── .devcontainer/devcontainer.json    # Codespaces / dev container (FFmpeg + yt-dlp + npm)
 ├── .github/workflows/
 │   ├── ci.yml                         # typecheck, build, smoke test, SPA check
-│   └── docker-publish.yml             # build + push image to GHCR
+│   ├── docker-publish.yml             # build + push image to GHCR
+│   └── portable-windows.yml           # build ClipForge-Portable-win64.zip artifact
 ├── .gitattributes                     # LF line endings for the entrypoint and CI
 ├── client/
 │   ├── public/favicon.svg
@@ -397,8 +430,11 @@ The GitHub **CI** workflow runs typecheck, build, starts the production server, 
 │       ├── lib/                       # errors, exec, http, logger, net/SSRF, rateLimit, urls, zod schemas
 │       ├── routes/                    # sources, jobs/clips, system
 │       └── services/                  # ffmpeg, jobs queue, sources, youtube, kick, clips, storage, system
-├── scripts/smoke-test.mjs
-├── desktop/                           # Windows launcher (C# WinForms, tray icon, local server)
+├── scripts/
+│   ├── smoke-test.mjs
+│   ├── build-desktop.ps1              # compile the Windows launcher with csc.exe
+│   └── build-portable.ps1             # bundle launcher + Node + FFmpeg + yt-dlp + app
+├── desktop/                           # Windows launcher (C# WinForms, tray icon, bundled-tool support)
 ├── Dockerfile
 ├── docker-entrypoint.sh
 ├── docker-compose.yml
