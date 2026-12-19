@@ -1,0 +1,27 @@
+{
+  "name": "clipforge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Self-hosted YouTube and Kick clipping studio with a timeline editor and FFmpeg export.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,client -c magenta,cyan \"npm run dev:server\" \"npm run dev:client\"",
+    "dev:server": "npm --workspace @clipforge/server run dev",
+    "dev:client": "npm --workspace @clipforge/client run dev",
+    "build": "npm --workspace @clipforge/client run build && npm --workspace @clipforge/server run build",
+    "start": "npm --workspace @clipforge/server run start",
+    "typecheck": "npm --workspace @clipforge/server run typecheck && npm --workspace @clipforge/client run typecheck",
+    "smoke": "node scripts/smoke-test.mjs",
+    "clean": "node -e \"const fs=require('fs');for(const p of ['client/dist','server/dist'])fs.rmSync(p,{recursive:true,force:true})\""
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

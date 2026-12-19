@@ -1,0 +1,603 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  Cpu,
+  HardDrive,
+  Info,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
+  SlidersHorizontal,
+  Trash2,
+  Wrench,
+  XCircle,
+} from 'lucide-react';
+import { api } from '../lib/api';
+import { cn } from '../lib/cn';
+import { formatBytes, formatDuration, formatUptime } from '../lib/format';
+import type { Aspect, CaptionPosition, DiagnosticResult, Quality } from '../lib/types';
+import {
+  Button,
+  Callout,
+  ConfirmDialog,
+  PageHeader,
+  ProgressBar,
+  RangeControl,
+  Segmented,
+  Spinner,
+  Toggle,
+} from '../components/ui';
+import { DEFAULT_PREFS, useLibrary } from '../context/LibraryContext';
+import { useToast } from '../context/ToastContext';
+
+const ENV_NOTES: Array<{ name: string; description: string; fallback: string }> = [
+  { name: 'PORT', description: 'HTTP port for the API and, in production, the built web app.', fallback: '8787' },
+  { name: 'STORAGE_DIR', description: 'Folder for uploads, rendered clips, posters, temp files and metadata.', fallback: './storage' },
+  { name: 'MAX_UPLOAD_MB', description: 'Largest accepted upload in megabytes.', fallback: '2048' },
+  { name: 'MAX_CLIP_SECONDS', description: 'Longest clip the editor and API will render.', fallback: '300' },
+  { name: 'MAX_CONCURRENT_JOBS', description: 'How many FFmpeg renders can run at the same time.', fallback: '2' },
+  { name: 'SOURCE_TTL_HOURS', description: 'Age after which unused cached sources are cleaned up.', fallback: '72' },
+  { name: 'YOUTUBE_API_KEY', description: 'Optional official YouTube Data API key for reliable metadata.', fallback: 'not set' },
+  { name: 'YTDLP_COOKIES_FILE', description: 'Optional path to an authorized cookies file on a server you control.', fallback: 'not set' },
+  { name: 'YOUTUBE_MEDIA_MODE', description: '“auto” allows server-side yt-dlp segment downloads; “off” disables them.', fallback: 'auto' },
+  { name: 'ALLOW_DIRECT_URL', description: 'Allow importing direct MP4 / HLS links.', fallback: 'true' },
+  { name: 'ALLOW_PRIVATE_MEDIA_URLS', description: 'Allow direct URLs that resolve to private or loopback addresses.', fallback: 'false' },
+];
+
+export default function SettingsPage() {
+  const library = useLibrary();
+  const { status, statusError, prefs, updatePrefs, resetPrefs, refreshStatus, refreshAll, refreshSources, refreshStats } = library;
+  const { toast, errorToast } = useToast();
+
+  const [diagnostics, setDiagnostics] = useState<DiagnosticResult[] | null>(null);
+  const [diagnosing, setDiagnosing] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [cleaning, setCleaning] = useState(false);
+  const [clearSourcesOpen, setClearSourcesOpen] = useState(false);
+  const [clearingSources, setClearingSources] = useState(false);
+  const [showEnvNotes, setShowEnvNotes] = useState(false);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await refreshAll();
+      toast({ variant: 'info', title: 'Status refreshed' });
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleDiagnostics = async () => {
+    setDiagnosing(true);
+    try {
+      const { results } = await api.runDiagnostics();
+      setDiagnostics(results);
+      const failed = results.filter((item) => !item.ok).length;
+      toast({
+        variant: failed === 0 ? 'success' : 'error',
+        title: failed === 0 ? 'All diagnostics passed' : `${failed} diagnostic${failed === 1 ? '' : 's'} failed`,
+        description: failed === 0 ? 'FFmpeg, yt-dlp, captions and storage are ready.' : 'Review the failed checks below for fix hints.',
+      });
+    } catch (error) {
+      errorToast(error, 'Diagnostics could not run');
+    } finally {
+      setDiagnosing(false);
+    }
+  };
+
+  const handleCleanup = async () => {
+    setCleaning(true);
+    try {
+      const result = await api.cleanup();
+      toast({
+        variant: 'success',
+        title: 'Cleanup complete',
+        description: `${result.sourcesRemoved} expired source${result.sourcesRemoved === 1 ? '' : 's'} and ${result.clipsRemoved} expired export${result.clipsRemoved === 1 ? '' : 's'} removed.`,
+      });
+      await refreshAll();
+    } catch (error) {
+      errorToast(error, 'Cleanup failed');
+    } finally {
+      setCleaning(false);
+    }
+  };
+
+  const handleClearSources = async () => {
+    setClearingSources(true);
+    try {
+      const { deleted } = await api.deleteAllSources();
+      toast({
+        variant: 'success',
+        title: deleted > 0 ? `Removed ${deleted} cached source${deleted === 1 ? '' : 's'}` : 'No sources to remove',
+        description: 'Sources used by active renders are kept until the render finishes.',
+      });
+      setClearSourcesOpen(false);
+      await Promise.all([refreshSources(), refreshStats(), refreshStatus()]);
+    } catch (error) {
+      errorToast(error, 'The cached sources could not be removed');
+    } finally {
+      setClearingSources(false);
+    }
+  };
+
+  const toolRows = status
+    ? [
+        {
+          label: 'FFmpeg',
+          ok: status.ffmpeg.available,
+          detail: status.ffmpeg.version || (status.ffmpeg.available ? 'Available' : 'Not found on PATH'),
+          required: true,
+        },
+        {
+          label: 'FFprobe',
+          ok: status.ffprobe.available,
+          detail: status.ffprobe.version || (status.ffprobe.available ? 'Available' : 'Not found on PATH'),
+          required: true,
+        },
+        {
+          label: 'yt-dlp',
+          ok: status.ytdlp.available,
+          detail: status.ytdlp.available ? status.ytdlp.version || 'Available' : 'Not installed — YouTube rendering unavailable',
+          required: false,
+        },
+        {
+          label: 'libass (caption burn-in)',
+          ok: status.libass,
+          detail: status.libass ? 'FFmpeg has the subtitles filter' : 'FFmpeg build lacks libass',
+          required: true,
+        },
+      ]
+    : [];
+
+  return (
+    <div className="space-y-6 sm:space-y-8">
+      <PageHeader
+        eyebrow="Workspace · Configuration"
+        title="Settings"
+        description="Check that the server has everything it needs, test FFmpeg and yt-dlp, and tune editor defaults. Preferences are stored in this browser only."
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => void handleRefresh()} loading={refreshing} icon={<RefreshCw className="h-4 w-4" />}>
+              Refresh status
+            </Button>
+            <Button variant="primary" onClick={() => void handleDiagnostics()} loading={diagnosing} icon={<Wrench className="h-4 w-4" />}>
+              Run diagnostics
+            </Button>
+          </>
+        }
+      />
+
+      {statusError ? (
+        <Callout tone="error" title="The ClipForge API is not responding">
+          {statusError}. Make sure the server is running (npm run dev from the repository root) and that the client proxy
+          or VITE_API_BASE_URL points at it.
+        </Callout>
+      ) : null}
+
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_400px]">
+        {/* Left column */}
+        <div className="min-w-0 space-y-5">
+          {/* Diagnostics */}
+          <section className="panel p-5 sm:p-6" aria-label="Diagnostics">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-white">
+                  <Wrench className="h-4 w-4 text-brand-300" />
+                  Server diagnostics
+                </h2>
+                <p className="mt-1 text-sm leading-relaxed text-ink-400">
+                  Runs live checks against FFmpeg, yt-dlp, caption libraries, the storage folder and the network. Nothing
+                  is installed or changed.
+                </p>
+              </div>
+            </div>
+
+            {diagnostics === null ? (
+              <div className="mt-4 rounded-xl border border-dashed border-white/10 bg-white/[0.02] px-4 py-6 text-center">
+                <p className="text-sm text-ink-300">No diagnostics have been run in this session yet.</p>
+                <Button className="mt-3" variant="secondary" onClick={() => void handleDiagnostics()} loading={diagnosing}>
+                  Run diagnostics now
+                </Button>
+              </div>
+            ) : (
+              <ul className="mt-4 space-y-2">
+                {diagnostics.map((item) => (
+                  <li
+                    key={item.id}
+                    className={cn(
+                      'flex items-start gap-3 rounded-xl border px-3.5 py-3',
+                      item.ok ? 'border-emerald-400/15 bg-emerald-500/[0.05]' : 'border-rose-400/20 bg-rose-500/[0.06]',
+                    )}
+                  >
+                    {item.ok ? (
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
+                    ) : (
+                      <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-semibold text-ink-100">{item.label}</p>
+                        <span
+                          className={cn(
+                            'rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider',
+                            item.ok ? 'bg-emerald-500/15 text-emerald-200' : 'bg-rose-500/15 text-rose-200',
+                          )}
+                        >
+                          {item.ok ? 'Pass' : 'Fail'}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 break-words font-mono text-[11px] leading-relaxed text-ink-300">{item.detail}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {/* Tool status */}
+          <section className="panel p-5 sm:p-6" aria-label="Installed tools">
+            <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-white">
+              <Cpu className="h-4 w-4 text-cyan-300" />
+              Installed tools
+            </h2>
+            {status ? (
+              <ul className="mt-4 divide-y divide-white/[0.05]">
+                {toolRows.map((tool) => (
+                  <li key={tool.label} className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                    <span className="flex items-center gap-2 text-sm font-medium text-ink-100">
+                      {tool.ok ? (
+                        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-300" />
+                      ) : tool.required ? (
+                        <XCircle className="h-4 w-4 shrink-0 text-rose-300" />
+                      ) : (
+                        <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300" />
+                      )}
+                      {tool.label}
+                    </span>
+                    <span className="break-words font-mono text-[11px] text-ink-400 sm:text-right">{tool.detail}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="mt-4 flex items-center gap-2 text-xs text-ink-400">
+                <Spinner className="h-4 w-4" /> Checking installed tools…
+              </div>
+            )}
+
+            {status ? (
+              <div className="mt-5 grid gap-2 sm:grid-cols-2">
+                {[
+                  {
+                    label: 'YouTube media downloads',
+                    value: !status.ytdlp.available
+                      ? 'Unavailable (yt-dlp missing)'
+                      : status.youtube.mediaMode === 'off'
+                        ? 'Disabled (YOUTUBE_MEDIA_MODE=off)'
+                        : 'Enabled via yt-dlp segments',
+                    ok: status.ytdlp.available && status.youtube.mediaMode !== 'off',
+                  },
+                  {
+                    label: 'YouTube Data API key',
+                    value: status.youtube.apiConfigured ? 'Configured' : 'Not set — yt-dlp metadata used',
+                    ok: true,
+                  },
+                  {
+                    label: 'YouTube cookies file',
+                    value: status.youtube.cookiesConfigured ? 'Configured on server' : 'Not set',
+                    ok: true,
+                  },
+                  { label: 'Kick support', value: status.kick.enabled ? 'Enabled' : 'Disabled (KICK_ENABLED=false)', ok: status.kick.enabled },
+                  {
+                    label: 'Direct URL imports',
+                    value: status.directUrlEnabled ? 'Enabled' : 'Disabled (ALLOW_DIRECT_URL=false)',
+                    ok: true,
+                  },
+                  {
+                    label: 'Basic auth',
+                    value: status.authEnabled ? 'Enabled — visitors must sign in' : 'Not configured',
+                    ok: true,
+                  },
+                ].map((row) => (
+                  <div key={row.label} className="rounded-xl border border-white/[0.06] bg-white/[0.025] px-3.5 py-3">
+                    <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-ink-400">{row.label}</p>
+                    <p className={cn('mt-1 text-[13px] font-medium', row.ok ? 'text-ink-100' : 'text-amber-200')}>{row.value}</p>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            <div className="mt-5 rounded-xl border border-white/[0.06] bg-ink-950/50 p-4">
+              <p className="text-[13px] font-semibold text-ink-100">Why might YouTube rendering fail on a server?</p>
+              <p className="mt-1 text-xs leading-relaxed text-ink-400">
+                YouTube sometimes asks cloud/datacenter IP addresses to confirm they are not a bot. ClipForge never
+                bypasses that check. If you hit it, add an official <span className="font-mono text-ink-300">YOUTUBE_API_KEY</span>{' '}
+                for metadata, point <span className="font-mono text-ink-300">YTDLP_COOKIES_FILE</span> at a cookies file
+                exported from a session you control, or upload a recording / use a direct link instead. The exact error
+                from yt-dlp is shown in the editor so you always know what happened.
+              </p>
+            </div>
+          </section>
+
+          {/* Environment reference */}
+          <section className="panel p-5 sm:p-6" aria-label="Environment variables">
+            <button
+              type="button"
+              onClick={() => setShowEnvNotes((value) => !value)}
+              aria-expanded={showEnvNotes}
+              className="flex w-full items-center justify-between gap-3 text-left"
+            >
+              <span>
+                <span className="flex items-center gap-2 font-display text-lg font-semibold text-white">
+                  <Info className="h-4 w-4 text-brand-300" />
+                  Environment reference
+                </span>
+                <span className="mt-1 block text-sm text-ink-400">
+                  Server configuration lives in <span className="font-mono text-xs text-ink-300">.env</span> — secrets never
+                  reach the browser.
+                </span>
+              </span>
+              <span className="shrink-0 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-ink-300">
+                {showEnvNotes ? 'Hide' : 'Show'}
+              </span>
+            </button>
+            {showEnvNotes ? (
+              <div className="mt-4 overflow-x-auto rounded-xl border border-white/[0.06]">
+                <table className="w-full min-w-[560px] text-left text-xs">
+                  <thead className="bg-white/[0.03] text-[10px] uppercase tracking-[0.12em] text-ink-400">
+                    <tr>
+                      <th className="px-3.5 py-2.5 font-semibold">Variable</th>
+                      <th className="px-3.5 py-2.5 font-semibold">Purpose</th>
+                      <th className="px-3.5 py-2.5 font-semibold">Default</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.05]">
+                    {ENV_NOTES.map((row) => (
+                      <tr key={row.name}>
+                        <td className="whitespace-nowrap px-3.5 py-2.5 font-mono text-[11px] text-brand-200">{row.name}</td>
+                        <td className="px-3.5 py-2.5 leading-relaxed text-ink-300">{row.description}</td>
+                        <td className="whitespace-nowrap px-3.5 py-2.5 font-mono text-[11px] text-ink-400">{row.fallback}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+          </section>
+
+          {/* Danger zone */}
+          <section className="panel border-rose-400/15 p-5 sm:p-6" aria-label="Maintenance and cleanup">
+            <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-white">
+              <AlertTriangle className="h-4 w-4 text-rose-300" />
+              Maintenance &amp; cleanup
+            </h2>
+            <p className="mt-1 text-sm leading-relaxed text-ink-400">
+              ClipForge cleans expired temporary files automatically on a schedule. You can also trigger cleanup or wipe
+              cached sources now. Deleting sources never deletes finished exports.
+            </p>
+            <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap">
+              <Button variant="secondary" onClick={() => void handleCleanup()} loading={cleaning} icon={<Trash2 className="h-4 w-4" />}>
+                Run cleanup now
+              </Button>
+              <Button
+                variant="danger"
+                onClick={() => setClearSourcesOpen(true)}
+                icon={<Trash2 className="h-4 w-4" />}
+              >
+                Delete all cached sources
+              </Button>
+              <Link to="/exports" className="btn btn-ghost btn-md">
+                Manage exports
+              </Link>
+            </div>
+            <p className="mt-3 text-[11px] leading-relaxed text-ink-500">
+              “Run cleanup now” removes sources older than <span className="font-mono text-ink-400">SOURCE_TTL_HOURS</span>{' '}
+              (and exports older than <span className="font-mono text-ink-400">CLIP_TTL_DAYS</span> when set). “Delete all
+              cached sources” removes every cached source that is not currently being rendered.
+            </p>
+          </section>
+        </div>
+
+        {/* Right column */}
+        <div className="min-w-0 space-y-5">
+          {/* Editor defaults */}
+          <section className="panel space-y-5 p-5" aria-label="Editor defaults">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="flex items-center gap-2 font-display text-base font-semibold text-white">
+                  <SlidersHorizontal className="h-4 w-4 text-brand-300" />
+                  Editor defaults
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-ink-400">
+                  Applied when you open the editor. Saved in this browser.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  resetPrefs();
+                  toast({ variant: 'info', title: 'Editor defaults reset' });
+                }}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-ink-300 transition hover:bg-white/[0.06] hover:text-white"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset
+              </button>
+            </div>
+
+            <div>
+              <span className="mb-1.5 block text-[13px] font-medium text-ink-200">Default format</span>
+              <Segmented<Aspect>
+                options={[
+                  { value: '9:16', label: '9:16' },
+                  { value: '16:9', label: '16:9' },
+                  { value: '1:1', label: '1:1' },
+                ]}
+                value={prefs.defaultAspect}
+                onChange={(value) => updatePrefs({ defaultAspect: value })}
+                size="sm"
+                ariaLabel="Default aspect ratio"
+              />
+              <p className="mt-1.5 text-[11px] text-ink-400">
+                {prefs.defaultAspect === '9:16'
+                  ? 'Vertical — Shorts, Reels, TikTok'
+                  : prefs.defaultAspect === '16:9'
+                    ? 'Landscape — YouTube, Kick'
+                    : 'Square — feed posts'}
+              </p>
+            </div>
+
+            <div>
+              <span className="mb-1.5 block text-[13px] font-medium text-ink-200">Default quality</span>
+              <Segmented<Quality>
+                options={[
+                  { value: 'high', label: 'High' },
+                  { value: 'medium', label: 'Medium' },
+                  { value: 'low', label: 'Low' },
+                ]}
+                value={prefs.defaultQuality}
+                onChange={(value) => updatePrefs({ defaultQuality: value })}
+                size="sm"
+                ariaLabel="Default render quality"
+              />
+            </div>
+
+            <div className="border-t border-white/[0.06] pt-4">
+              <Toggle
+                checked={prefs.loopPreview}
+                onChange={(value) => updatePrefs({ loopPreview: value })}
+                label="Loop clip preview"
+                description="Restart at the clip start when preview playback reaches the end."
+              />
+            </div>
+
+            <div className="space-y-4 border-t border-white/[0.06] pt-4">
+              <div>
+                <span className="mb-1.5 block text-[13px] font-medium text-ink-200">Caption position</span>
+                <Segmented<CaptionPosition>
+                  options={[
+                    { value: 'top', label: 'Top' },
+                    { value: 'middle', label: 'Middle' },
+                    { value: 'bottom', label: 'Bottom' },
+                  ]}
+                  value={prefs.captionPosition}
+                  onChange={(value) => updatePrefs({ captionPosition: value })}
+                  size="sm"
+                  ariaLabel="Default caption position"
+                />
+              </div>
+              <RangeControl
+                label="Caption size"
+                value={prefs.captionSize}
+                min={28}
+                max={140}
+                step={1}
+                onChange={(value) => updatePrefs({ captionSize: Math.round(value) })}
+                format={(value) => `${value}px`}
+              />
+              <Toggle
+                checked={prefs.captionBackground}
+                onChange={(value) => updatePrefs({ captionBackground: value })}
+                label="Caption background box"
+                description="Draw a dark rounded plate behind burned-in captions."
+              />
+            </div>
+
+            <div className="rounded-xl border border-white/[0.06] bg-white/[0.025] px-3.5 py-3 text-[11px] leading-relaxed text-ink-400">
+              Built-in defaults: {DEFAULT_PREFS.defaultAspect} · {DEFAULT_PREFS.defaultQuality} · loop{' '}
+              {DEFAULT_PREFS.loopPreview ? 'on' : 'off'} · {DEFAULT_PREFS.captionPosition} captions at{' '}
+              {DEFAULT_PREFS.captionSize}px.
+            </div>
+          </section>
+
+          {/* Server overview */}
+          <section className="panel p-5" aria-label="Server overview">
+            <h2 className="flex items-center gap-2 font-display text-base font-semibold text-white">
+              <ShieldCheck className="h-4 w-4 text-emerald-300" />
+              Server overview
+            </h2>
+            {status ? (
+              <dl className="mt-4 space-y-2.5 text-xs">
+                {[
+                  { label: 'Version', value: `v${status.version}` },
+                  { label: 'Environment', value: status.env },
+                  { label: 'Uptime', value: formatUptime(status.uptimeSeconds) },
+                  { label: 'Max upload', value: `${status.limits.maxUploadMb} MB` },
+                  { label: 'Max clip length', value: formatDuration(status.limits.maxClipSeconds) },
+                  { label: 'Max source length', value: formatDuration(status.limits.maxSourceSeconds) },
+                  { label: 'Concurrent renders', value: String(status.limits.maxConcurrentJobs) },
+                ].map((row) => (
+                  <div key={row.label} className="flex items-center justify-between gap-3">
+                    <dt className="text-ink-400">{row.label}</dt>
+                    <dd className="font-mono text-ink-100">{row.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <div className="mt-4 flex items-center gap-2 text-xs text-ink-400">
+                <Spinner className="h-4 w-4" /> Loading server info…
+              </div>
+            )}
+
+            {status ? (
+              <div className="mt-4 border-t border-white/[0.06] pt-4">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="flex items-center gap-1.5 font-medium text-ink-200">
+                    <HardDrive className="h-3.5 w-3.5 text-ink-400" />
+                    Storage
+                  </span>
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider',
+                      status.storage.writable ? 'bg-emerald-500/15 text-emerald-200' : 'bg-rose-500/15 text-rose-200',
+                    )}
+                  >
+                    {status.storage.writable ? 'Writable' : 'Not writable'}
+                  </span>
+                </div>
+                <p className="mt-2 break-all font-mono text-[11px] text-ink-400">{status.storage.path}</p>
+                {status.storage.freeBytes !== undefined && status.storage.totalBytes ? (
+                  <>
+                    <ProgressBar
+                      className="mt-3"
+                      value={Math.min(100, Math.max(0, (1 - status.storage.freeBytes / status.storage.totalBytes) * 100))}
+                      tone={status.storage.freeBytes / status.storage.totalBytes < 0.1 ? 'amber' : 'brand'}
+                    />
+                    <p className="mt-1.5 text-[11px] text-ink-400">
+                      {formatBytes(status.storage.freeBytes)} free of {formatBytes(status.storage.totalBytes)}
+                    </p>
+                  </>
+                ) : null}
+              </div>
+            ) : null}
+          </section>
+
+          <div className="panel p-5">
+            <h2 className="flex items-center gap-2 font-display text-sm font-semibold text-ink-100">
+              <Activity className="h-4 w-4 text-brand-300" />
+              Health endpoint
+            </h2>
+            <p className="mt-2 text-xs leading-relaxed text-ink-400">
+              Uptime monitors and container orchestrators can poll{' '}
+              <span className="break-all font-mono text-[11px] text-brand-200">GET /api/health</span>. It returns{' '}
+              <span className="font-mono text-[11px] text-ink-300">{'{ "ok": true }'}</span> without touching secrets or
+              storage.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={clearSourcesOpen}
+        title="Delete all cached sources?"
+        description="Every cached YouTube, Kick, direct-URL and uploaded source will be removed and its temporary files deleted. Renders currently in progress keep their source until they finish. Finished exports are untouched."
+        confirmLabel="Delete cached sources"
+        busy={clearingSources}
+        onConfirm={() => void handleClearSources()}
+        onCancel={() => setClearSourcesOpen(false)}
+      />
+    </div>
+  );
+}

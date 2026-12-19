@@ -1,0 +1,104 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import dotenv from 'dotenv';
+
+const serverRoot = path.resolve(__dirname, '..');
+const repoRoot = path.resolve(serverRoot, '..');
+
+// Load server/.env first, then the repository root .env. Existing values win.
+dotenv.config({ path: path.join(serverRoot, '.env') });
+dotenv.config({ path: path.join(repoRoot, '.env') });
+
+function envString(name: string, fallback = ''): string {
+  const value = process.env[name];
+  return value === undefined ? fallback : value.trim();
+}
+
+function envInt(name: string, fallback: number, min: number, max: number): number {
+  const raw = process.env[name];
+  if (!raw || !raw.trim()) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
+function envBool(name: string, fallback = false): boolean {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  return ['1', 'true', 'yes', 'on'].includes(raw.trim().toLowerCase());
+}
+
+function resolveFromRoot(value: string, fallback: string): string {
+  const target = value.trim() || fallback;
+  return path.isAbsolute(target) ? target : path.resolve(repoRoot, target);
+}
+
+function readVersion(): string {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
+      version?: string;
+    };
+    return pkg.version || '1.0.0';
+  } catch {
+    return '1.0.0';
+  }
+}
+
+const mediaModeRaw = envString('YOUTUBE_MEDIA_MODE', 'auto').toLowerCase();
+if (mediaModeRaw !== 'auto' && mediaModeRaw !== 'off') {
+  throw new Error('YOUTUBE_MEDIA_MODE must be either "auto" or "off".');
+}
+
+const basicAuthUser = envString('BASIC_AUTH_USER');
+const basicAuthPass = envString('BASIC_AUTH_PASS');
+if (Boolean(basicAuthUser) !== Boolean(basicAuthPass)) {
+  throw new Error('Set both BASIC_AUTH_USER and BASIC_AUTH_PASS, or neither.');
+}
+
+const clientOrigins = envString('CLIENT_ORIGIN')
+  .split(',')
+  .map((origin) => origin.trim().replace(/\/$/, ''))
+  .filter(Boolean);
+
+export const config = {
+  version: readVersion(),
+  env: envString('NODE_ENV', 'development'),
+  isProduction: envString('NODE_ENV', 'development') === 'production',
+  port: envInt('PORT', 8787, 1, 65535),
+  serverRoot,
+  repoRoot,
+  storageDir: resolveFromRoot(envString('STORAGE_DIR'), 'storage'),
+  clientDist: resolveFromRoot(envString('CLIENT_DIST'), path.join('client', 'dist')),
+  clientOrigins,
+  trustProxy: envBool('TRUST_PROXY', false),
+
+  maxUploadBytes: envInt('MAX_UPLOAD_MB', 2048, 1, 20480) * 1024 * 1024,
+  maxUploadMb: envInt('MAX_UPLOAD_MB', 2048, 1, 20480),
+  maxSourceSeconds: envInt('MAX_SOURCE_SECONDS', 21600, 60, 86400),
+  maxClipSeconds: envInt('MAX_CLIP_SECONDS', 300, 2, 3600),
+  maxDownloadMb: envInt('MAX_DOWNLOAD_MB', 2048, 16, 20480),
+  maxConcurrentJobs: envInt('MAX_CONCURRENT_JOBS', 2, 1, 8),
+  jobTimeoutMs: envInt('JOB_TIMEOUT_MINUTES', 20, 1, 180) * 60 * 1000,
+
+  sourceTtlMs: envInt('SOURCE_TTL_HOURS', 72, 1, 24 * 365) * 60 * 60 * 1000,
+  clipTtlDays: envInt('CLIP_TTL_DAYS', 0, 0, 3650),
+  cleanupIntervalMs: envInt('CLEANUP_INTERVAL_MINUTES', 30, 1, 1440) * 60 * 1000,
+
+  ffmpegPath: envString('FFMPEG_PATH', 'ffmpeg') || 'ffmpeg',
+  ffprobePath: envString('FFPROBE_PATH', 'ffprobe') || 'ffprobe',
+  ytdlpPath: envString('YTDLP_PATH'),
+  youtubeApiKey: envString('YOUTUBE_API_KEY'),
+  youtubeMediaMode: mediaModeRaw as 'auto' | 'off',
+  ytdlpCookiesFile: envString('YTDLP_COOKIES_FILE'),
+
+  allowDirectUrl: envBool('ALLOW_DIRECT_URL', true),
+  allowPrivateMediaUrls: envBool('ALLOW_PRIVATE_MEDIA_URLS', false),
+
+  captionFont: envString('CAPTION_FONT') || (process.platform === 'win32' ? 'Arial' : 'DejaVu Sans'),
+
+  basicAuth:
+    basicAuthUser && basicAuthPass ? { user: basicAuthUser, pass: basicAuthPass } : null,
+  rateLimitDisabled: envBool('RATE_LIMIT_DISABLED', false),
+} as const;
+
+export type AppConfig = typeof config;

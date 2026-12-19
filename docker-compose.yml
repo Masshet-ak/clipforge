@@ -1,0 +1,38 @@
+services:
+  clipforge:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: clipforge:local
+    container_name: clipforge
+    ports:
+      - "${PORT:-8787}:8787"
+    environment:
+      NODE_ENV: production
+      PORT: 8787
+      STORAGE_DIR: /data
+      TRUST_PROXY: "${TRUST_PROXY:-false}"
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-2048}
+      MAX_SOURCE_SECONDS: ${MAX_SOURCE_SECONDS:-21600}
+      MAX_CLIP_SECONDS: ${MAX_CLIP_SECONDS:-300}
+      MAX_DOWNLOAD_MB: ${MAX_DOWNLOAD_MB:-2048}
+      MAX_CONCURRENT_JOBS: ${MAX_CONCURRENT_JOBS:-2}
+      JOB_TIMEOUT_MINUTES: ${JOB_TIMEOUT_MINUTES:-20}
+      SOURCE_TTL_HOURS: ${SOURCE_TTL_HOURS:-72}
+      CLIP_TTL_DAYS: ${CLIP_TTL_DAYS:-0}
+      CLEANUP_INTERVAL_MINUTES: ${CLEANUP_INTERVAL_MINUTES:-30}
+      ALLOW_DIRECT_URL: ${ALLOW_DIRECT_URL:-true}
+      ALLOW_PRIVATE_MEDIA_URLS: ${ALLOW_PRIVATE_MEDIA_URLS:-false}
+      YOUTUBE_MEDIA_MODE: ${YOUTUBE_MEDIA_MODE:-auto}
+      YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}
+      YTDLP_COOKIES_FILE: ${YTDLP_COOKIES_FILE:-}
+      BASIC_AUTH_USER: ${BASIC_AUTH_USER:-}
+      BASIC_AUTH_PASS: ${BASIC_AUTH_PASS:-}
+      CLIENT_ORIGIN: ${CLIENT_ORIGIN:-}
+      CAPTION_FONT: ${CAPTION_FONT:-}
+    volumes:
+      - clipforge-data:/data
+    restart: unless-stopped
+
+volumes:
+  clipforge-data:

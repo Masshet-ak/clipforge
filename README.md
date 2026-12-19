@@ -1,0 +1,395 @@
+# ClipForge
+
+A self-hosted clipping studio for **YouTube** and **Kick** livestreams and VODs. Paste a link (or upload a recording), scrub the moment on a timeline, pick a format, reframe the crop, add captions or SRT subtitles, and render a downloadable H.264 MP4 with FFmpeg.
+
+![Stack](https://img.shields.io/badge/React_18-Vite-Tailwind-7c5cff) ![Server](https://img.shields.io/badge/Node.js-Express-TypeScript-0ea5e9) ![Media](https://img.shields.io/badge/FFmpeg-H.264_%2B_AAC-22c55e) ![License](https://img.shields.io/badge/license-MIT-blue)
+
+---
+
+## Contents
+
+- [Features](#features)
+- [Architecture](#architecture)
+- [Quick start (local)](#quick-start-local)
+- [Configuration](#configuration)
+- [How to upload to GitHub](#how-to-upload-to-github)
+- [How to deploy from GitHub](#how-to-deploy-from-github)
+  - [Option A — Render Blueprint (recommended public URL)](#option-a--render-blueprint-recommended-public-url)
+  - [Option B — GitHub Actions builds the image, you run it anywhere](#option-b--github-actions-builds-the-image-you-run-it-anywhere)
+  - [Option C — GitHub Codespaces (full-stack preview inside GitHub)](#option-c--github-codespaces-full-stack-preview-inside-github)
+  - [Why not GitHub Pages?](#why-not-github-pages)
+- [Docker](#docker)
+- [API reference](#api-reference)
+- [Platform notes: YouTube & Kick](#platform-notes-youtube--kick)
+- [Limits, cleanup and safety](#limits-cleanup-and-safety)
+- [Testing](#testing)
+- [Project structure](#project-structure)
+- [License](#license)
+
+---
+
+## Features
+
+- **YouTube clipper** — paste a `watch`, `youtu.be`, `shorts`, `live` or `embed` link. Metadata comes from the official YouTube Data API when `YOUTUBE_API_KEY` is set, with public oEmbed / yt-dlp fallbacks. Preview uses the official IFrame player; exports are downloaded with yt-dlp when the server permits it.
+- **Kick clipper** — paste a channel or VOD URL to browse live status and recent public VODs. VODs are previewed and clipped from their HLS playlists; live streams can be captured in real time.
+- **Import anything you own** — drag-and-drop uploads (MP4, MOV, MKV, WebM, TS, etc.) with progress and cancel, or import a direct MP4 / WebM / HLS URL you are allowed to use.
+- **Timeline editor** — zoomable timeline with a full-VOD overview, draggable in/out handles, click-to-seek, and keyboard nudging (`1s`, or `0.1s` with Shift). Exact timecode fields for both ends.
+- **Preview that matches the render** — live crop/zoom/pan preview in 9:16, 16:9 or 1:1, plus text captions and burned-in SRT subtitles with position, size, colour and background controls.
+- **Background render queue** — async jobs with FFmpeg, live progress, cancellation, concurrency limits, duplicate-job deduplication and clear error messages.
+- **Exports library** — stats, storage usage, posters, downloads (always as an attachment), per-clip delete and bulk cleanup.
+- **Settings & diagnostics** — tool checks (FFmpeg, ffprobe, yt-dlp, libass, storage, YouTube/Kick reachability), cleanup controls and editor defaults.
+- **One server process** — Express serves both the API and the built React app, so production deployment is a single container.
+
+## Architecture
+
+```
+client/   React 18 + Vite 6 + Tailwind CSS 3 + TypeScript
+          Landing, Dashboard, YouTube, Kick, Import, Editor, Exports, Settings
+          Preview: file <video>, HLS via hls.js, YouTube official IFrame API
+server/   Node.js + Express 4 + TypeScript (CommonJS)
+          REST API, zod validation, rate limits, SSRF guards, async render queue
+          FFmpeg: crop / scale / zoom, drawtext caption, libass subtitles, H.264 + AAC
+          yt-dlp and HLS capture for Kick live streams
+```
+
+In production, `npm run build` compiles the client into `client/dist` and the server into `server/dist`. `node server/dist/index.js` serves the SPA and `/api` on one port (`8787` by default) and binds to `0.0.0.0`.
+
+## Quick start (local)
+
+### Prerequisites
+
+- **Node.js 20.11+** (22 LTS recommended) and npm
+- **FFmpeg + ffprobe** on `PATH` (a full build with `libass`, `drawtext`/freetype, `libx264` and `aac`)
+- **yt-dlp** (optional but recommended): either `yt-dlp` on `PATH`, or Python with `python -m yt_dlp` / `python3 -m yt_dlp`
+
+```bash
+npm install
+cp .env.example .env        # optional; defaults work for local development
+npm run dev
+```
+
+- Studio UI: http://localhost:5173 (Vite dev server, proxies `/api` to the server)
+- API: http://localhost:8787/api/health
+
+### Production build locally
+
+```bash
+npm run build
+NODE_ENV=production npm start
+# open http://localhost:8787
+```
+
+On Windows PowerShell:
+
+```powershell
+npm run build
+$env:NODE_ENV = "production"; npm start
+```
+
+Use **Settings → Diagnostics** in the app (or `POST /api/system/diagnostics`) to confirm FFmpeg, ffprobe, yt-dlp, libass, storage and network access.
+
+## Configuration
+
+All configuration is server-side. Copy `.env.example` to `.env`; browser code never receives secrets.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `8787` | HTTP port (Render/Railway inject their own). |
+| `NODE_ENV` | `development` | `production` enables strict CSP and serves `client/dist`. |
+| `STORAGE_DIR` | `./storage` | Uploads, cached clips, posters and temp files. Use `/data` in containers. |
+| `CLIENT_DIST` | `client/dist` | Optional override for the built client. |
+| `CLIENT_ORIGIN` | – | Comma-separated browser origins allowed by CORS (only needed for split deployments). |
+| `TRUST_PROXY` | `false` | Set `true` behind a trusted reverse proxy (Render, Nginx, Fly, etc.). |
+| `MAX_UPLOAD_MB` | `2048` | Maximum upload size. |
+| `MAX_SOURCE_SECONDS` | `21600` | Maximum length of an uploaded/imported source (6 hours). |
+| `MAX_CLIP_SECONDS` | `300` | Maximum exported clip length. |
+| `MAX_DOWNLOAD_MB` | `2048` | Guard for server-side downloads. |
+| `MAX_CONCURRENT_JOBS` | `2` | Simultaneous FFmpeg renders; the rest queue. |
+| `JOB_TIMEOUT_MINUTES` | `20` | Hard timeout per render job. |
+| `SOURCE_TTL_HOURS` | `72` | Cached sources older than this are auto-removed. |
+| `CLIP_TTL_DAYS` | `0` | `0` keeps exports forever; otherwise auto-delete after N days. |
+| `CLEANUP_INTERVAL_MINUTES` | `30` | Scheduled cleanup interval. |
+| `FFMPEG_PATH` / `FFPROBE_PATH` | `ffmpeg` / `ffprobe` | Binary overrides. |
+| `YTDLP_PATH` | auto-detect | Binary or command override for yt-dlp. |
+| `YOUTUBE_API_KEY` | – | Optional official YouTube Data API v3 key for reliable metadata. |
+| `YOUTUBE_MEDIA_MODE` | `auto` | `auto` lets yt-dlp download authorized segments; `off` disables server-side YouTube media extraction (metadata + upload flow still work). |
+| `YTDLP_COOKIES_FILE` | – | Optional **server-side** path to a cookies file you are authorized to use. Never commit it. |
+| `ALLOW_DIRECT_URL` | `true` | Allow direct MP4/HLS URL imports. |
+| `ALLOW_PRIVATE_MEDIA_URLS` | `false` | Keep `false` on public deployments to block SSRF to private networks. |
+| `CAPTION_FONT` | `DejaVu Sans` (Linux) / `Arial` (Windows) | Font used for captions and subtitles; must exist on the host. |
+| `BASIC_AUTH_USER` / `BASIC_AUTH_PASS` | – | Optional HTTP Basic auth for the whole app (health check stays public). |
+| `RATE_LIMIT_DISABLED` | `false` | Only set `true` for tests/local development. |
+
+No API keys, cookies, tokens or credentials are included in this repository. `.gitignore` excludes `.env`, cookie files, `storage/`, `node_modules/` and build output.
+
+## How to upload to GitHub
+
+> **Never upload `node_modules/`, `storage/`, `.env`, or cookie files.** The included `.gitignore` already excludes them. The repository is small once those are excluded. Dotfiles matter: `.github/`, `.devcontainer/`, `.gitattributes`, `.gitignore`, `.dockerignore` and `.env.example` must be included (Git or GitHub Desktop handles this automatically; the GitHub website uploader can silently skip hidden folders).
+
+### With Git (recommended)
+
+1. Create an empty repository on GitHub (for example `clipforge`). Do not add a README or `.gitignore` there.
+2. From this folder:
+
+```bash
+git init
+git add .
+git commit -m "Initial commit: ClipForge"
+git branch -M main
+git remote add origin https://github.com/<YOUR_USERNAME>/clipforge.git
+git push -u origin main
+```
+
+If you use GitHub CLI, `gh repo create clipforge --public --source=. --remote=origin --push` does all of it.
+
+### With GitHub Desktop
+
+1. **File → Add local repository** → choose this folder → **Create repository**.
+2. Review the file list: none of `node_modules`, `storage`, `.env` should appear.
+3. **Publish repository** to your account.
+
+### With the GitHub website
+
+Create a repository, then use **Add file → Upload files** and drag in the project files and folders (excluding `node_modules`, `storage`, `.env`, `client/dist`, `server/dist`). Remember that `.github/`, `.devcontainer/`, `.gitattributes`, `.env.example`, `.gitignore` and `.dockerignore` are dotfiles — they must be included because the CI workflows, Render deploy and Docker builds rely on them. Uploading via Git or GitHub Desktop is safer because it preserves every dotfile automatically.
+
+Once pushed, open the **Actions** tab: the `CI` workflow runs typecheck, build, an FFmpeg smoke test and SPA checks automatically.
+
+## How to deploy from GitHub
+
+ClipForge needs a long-running **Node.js process with FFmpeg** and persistent disk for files. GitHub hosts the code, CI and container image registry — it does not run a Node/FFmpeg server through GitHub Pages. Choose one of the following:
+
+| Option | What runs | Public URL | Best for |
+| --- | --- | --- | --- |
+| **A. Render Blueprint** | Docker web service built from your GitHub repo | `https://<name>.onrender.com` | Easiest real deployment |
+| **B. GHCR image** | GitHub Actions builds the image; you run it on any container host/VPS | Your host | Full control and persistence |
+| **C. Codespaces** | Full stack inside a GitHub Codespace | Private forwarded port | Preview/testing straight from GitHub |
+
+### Option A — Render Blueprint (recommended public URL)
+
+The repository contains [`render.yaml`](render.yaml), which tells Render to build the included [`Dockerfile`](Dockerfile) and health-check `/api/health`.
+
+1. Push the repo to GitHub (see above).
+2. Sign in at <https://render.com> with your GitHub account.
+3. Click **New + → Blueprint**.
+4. Connect your GitHub account and select the `clipforge` repository. Render reads `render.yaml`.
+5. Give the service a name (the blueprint uses `clipforge`) and click **Apply** — the blueprint has no secrets or required prompts, so it deploys immediately.
+6. Optional settings can be added later in the service's **Environment** tab, for example:
+   - `YOUTUBE_API_KEY` — official YouTube Data API v3 key for reliable metadata
+   - `BASIC_AUTH_USER` + `BASIC_AUTH_PASS` — set **both** to protect your deployment with HTTP Basic auth (only use over HTTPS; Render provides HTTPS automatically)
+   - `MAX_CONCURRENT_JOBS`, `MAX_CLIP_SECONDS`, `YOUTUBE_MEDIA_MODE` — tuning and limits
+7. Wait for the first Docker build and health check to pass, then open the `https://<your-service>.onrender.com` URL.
+
+What happens on Render:
+
+- The image installs FFmpeg, ffprobe, yt-dlp, DejaVu fonts and gosu, builds the client + server, and serves everything from one container on Render's `$PORT`.
+- **Free plan caveat:** storage is ephemeral, so uploads and exports disappear when the service restarts or spins down, and free services sleep after inactivity (the first visit may take ~30–60 seconds to wake). Free instances also have limited CPU/RAM, so long renders can be interrupted — keep the page open while rendering and prefer short clips or medium quality. For persistent exports, upgrade the instance (for example by choosing a paid instance type in the dashboard or changing `plan` in `render.yaml`) and uncomment the `disk:` block in `render.yaml` (mount path `/data`).
+- Small instances have limited RAM. If large clips fail with memory/OOM errors, lower `MAX_CONCURRENT_JOBS` to `1` and reduce `MAX_CLIP_SECONDS` in the Render dashboard's environment variables.
+- Render redeploys automatically whenever you push to `main`.
+
+### Option B — GitHub Actions builds the image, you run it anywhere
+
+The [`Publish container image to GHCR`](.github/workflows/docker-publish.yml) workflow runs on every push to `main` and on `v*` tags. It builds the Docker image and pushes it to the **GitHub Container Registry**:
+
+```
+ghcr.io/<your-github-username>/clipforge:latest
+```
+
+> GHCR image names are always lowercase. The workflow lowercases the repository owner automatically, so use the lowercase form in commands even if your GitHub username contains uppercase letters.
+
+1. Push to `main` and wait for the workflow to finish (Actions tab → **Publish container image to GHCR**).
+2. Make the package accessible: GitHub → your profile/packages → `clipforge` → **Package settings** → change visibility to **Public**, or log in on your server with a PAT that has `read:packages`.
+3. Run it on any Docker host (VPS, Fly.io, Railway, Northflank, etc.):
+
+```bash
+docker login ghcr.io -u <YOUR_GITHUB_USERNAME>     # skip if package is public
+docker run -d --name clipforge \
+  -p 8787:8787 \
+  -v clipforge-data:/data \
+  -e NODE_ENV=production \
+  -e TRUST_PROXY=true \
+  -e BASIC_AUTH_USER=admin \
+  -e BASIC_AUTH_PASS='change-me-to-something-strong' \
+  --restart unless-stopped \
+  ghcr.io/<your-github-username>/clipforge:latest
+```
+
+Put it behind HTTPS (Caddy, Nginx, Cloudflare Tunnel or your host's load balancer). Uploads/exports persist in the `clipforge-data` volume. Only enable Basic auth over HTTPS, and add `YOUTUBE_API_KEY` etc. as `-e` flags if needed. To update later, push to `main` and re-run `docker pull` + restart, or use a watchtower-style updater.
+
+### Option C — GitHub Codespaces (full-stack preview inside GitHub)
+
+This repository includes [`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json). It installs FFmpeg, yt-dlp and npm dependencies, then starts `npm run dev`.
+
+1. On your GitHub repo, click **Code → Codespaces → Create codespace on main**.
+2. Wait for setup to finish; the **ClipForge UI** port `5173` opens automatically (or open the Ports tab and click the forwarded address for `5173`).
+3. To share the preview, right-click port `5173` in the Ports tab → **Port Visibility → Public**. The Vite dev server proxies `/api` to the API server on port `8787`.
+
+Codespaces is meant for development and demos, not permanent production hosting: the environment stops when idle and everything not committed is lost.
+
+### Why not GitHub Pages?
+
+GitHub Pages only serves static files. ClipForge's YouTube/Kick resolution, FFmpeg rendering, uploads and persistent exports require a Node.js server with FFmpeg — they cannot run in a static page. Use Option A or B for a working public deployment; GitHub still hosts your source, CI, container images and (optionally) Codespaces.
+
+## Docker
+
+```bash
+docker compose up --build
+# open http://localhost:8787
+```
+
+Or without Compose:
+
+```bash
+docker build -t clipforge .
+docker run -d --name clipforge -p 8787:8787 -v clipforge-data:/data clipforge
+```
+
+The image is multi-stage:
+
+- **build**: `npm ci`, `npm run build`, `npm prune --omit=dev`
+- **runtime**: Debian slim + Node 22 + FFmpeg + Python/yt-dlp + fonts; starts as root only long enough for `docker-entrypoint.sh` to fix `/data` ownership, then drops to the unprivileged `node` user via `gosu`.
+
+Pass optional settings with `-e` or a Compose environment block. `YOUTUBE_API_KEY`, `BASIC_AUTH_*` and `YTDLP_COOKIES_FILE` are never baked into the image. If you use a cookies file, mount it read-only (e.g. `-v /secure/cookies.txt:/run/secrets/ytdlp-cookies.txt:ro -e YTDLP_COOKIES_FILE=/run/secrets/ytdlp-cookies.txt`).
+
+## API reference
+
+All errors use `{ "error": { "code", "message", "hint?" } }`.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/health` | Liveness plus FFmpeg/ffprobe availability (public even with Basic auth). |
+| `GET` | `/api/system/status` | Tools, YouTube/Kick config, limits, storage usage. |
+| `POST` | `/api/system/diagnostics` | Runs live checks for ffmpeg, ffprobe, yt-dlp, storage, libass, YouTube, Kick. |
+| `POST` | `/api/system/cleanup` | Removes expired sources and clips. |
+| `GET` | `/api/stats` | Counts, sizes, durations and storage info. |
+| `POST` | `/api/sources/resolve` | `{ url }` → `{ kind: "source", source }` or `{ kind: "channel", channel, vods }`. |
+| `POST` | `/api/sources/kick-live` | `{ slug }` → starts a live capture source (201). |
+| `POST` | `/api/sources/upload` | Multipart `file` upload (201) with FFprobe probing. |
+| `GET` | `/api/sources` | List cached sources. |
+| `GET` | `/api/sources/:id` | Single source. |
+| `GET` | `/api/sources/:id/media` | Serves an uploaded file or redirects to HLS media. |
+| `GET` | `/api/sources/:id/poster` | Poster image. |
+| `DELETE` | `/api/sources/:id` | Delete a source (409 if used by an active job). |
+| `DELETE` | `/api/sources` | Delete all sources except those used by active jobs. |
+| `POST` | `/api/clips` | Create a render job (202 `{ job, deduplicated }`). |
+| `GET` | `/api/clips` | List completed exports, newest first. |
+| `GET` | `/api/clips/:id/download` | Download the MP4 as an attachment. |
+| `GET` | `/api/clips/:id/poster` | Clip poster. |
+| `DELETE` | `/api/clips/:id` | Delete an export. |
+| `DELETE` | `/api/clips` | Delete all exports. |
+| `GET` | `/api/jobs` | Recent jobs (`?active=1` for queued/running only). |
+| `GET` | `/api/jobs/:id` | Poll job status, progress stage, result or error. |
+| `POST` | `/api/jobs/:id/cancel` | Cancel a queued/running job. |
+
+`POST /api/clips` payload:
+
+```json
+{
+  "sourceId": "uuid",
+  "start": 42.2,
+  "end": 78.0,
+  "aspect": "9:16",
+  "quality": "high",
+  "zoom": 1.4,
+  "offsetX": 0.58,
+  "offsetY": 0.42,
+  "caption": {
+    "enabled": true,
+    "text": "THIS CHANGED EVERYTHING",
+    "position": "bottom",
+    "fontSize": 72,
+    "color": "#ffffff",
+    "background": true
+  },
+  "srt": "1\n00:00:00,500 --> 00:00:02,000\nSubtitle line\n",
+  "title": "My clip"
+}
+```
+
+- `aspect`: `9:16` (1080×1920 high), `16:9` (1920×1080 high) or `1:1` (1080×1080 high); `quality`: `high` / `medium` / `low`.
+- `zoom`: `1`–`4`; `offsetX` / `offsetY`: `0`–`1` (crop centre, `0.5` is centred).
+- For live sources, send `liveCaptureSeconds` (5–300; the server records that many seconds in real time). `start`/`end` are still required by the schema; use `start: 0, end: liveCaptureSeconds`.
+
+## Platform notes: YouTube & Kick
+
+ClipForge is built for creators clipping **their own streams, content they have permission to reuse, and publicly accessible media**. It does not bypass DRM, paywalls, logins, memberships or access controls.
+
+### YouTube
+
+- Resolution accepts `youtube.com/watch?v=…`, `youtu.be/…`, `/shorts/…`, `/live/…` and `/embed/…`.
+- Metadata order: official YouTube Data API v3 (when `YOUTUBE_API_KEY` is set) → yt-dlp → public oEmbed. No API key is required.
+- Preview always uses the official YouTube IFrame player (`https://www.youtube.com/embed/…`). If the uploader disables embedding or the video is unavailable, the server returns a clear error telling you so.
+- Exports are downloaded by yt-dlp in `YOUTUBE_MEDIA_MODE=auto`. YouTube may ask datacenter IPs to confirm they are not a bot, or require sign-in for some videos. ClipForge never works around those checks. If that happens:
+  - set `YOUTUBE_API_KEY` for metadata;
+  - optionally point `YTDLP_COOKIES_FILE` at a cookies file you are authorized to use on your own server (never commit it; never share it with the browser);
+  - or upload a recording you own through **Import → Upload**.
+- `YOUTUBE_MEDIA_MODE=off` disables server-side YouTube media downloads entirely while keeping metadata and upload/import flows.
+
+### Kick
+
+- Kick resolution accepts `kick.com/<channel>`, `kick.com/<channel>/videos` and `kick.com/<channel>/videos/<uuid>`.
+- Channel pages show live status, follower/viewer info and up to 30 recent public VODs from Kick's public web endpoints.
+- VODs are probed and clipped directly from their HLS playlists; previews use `hls.js`.
+- `POST /api/sources/kick-live` records the next N seconds of a live HLS stream in real time and then renders it like any other clip.
+- Kick's web endpoints are unofficial and can change or rate-limit requests. When they do, ClipForge returns a clear error and you can still use **Import → From URL** with a fresh direct HLS/MP4 URL, or upload the recording. Clip links (`kick.com/.../clips/...`) are intentionally rejected with guidance to use a VOD or channel link.
+
+## Limits, cleanup and safety
+
+- **Validation everywhere**: zod schemas on the server, URL parsing with scheme checks, upload extension checks, `start < end`, duration vs. source length, clip length, aspect, zoom, crop offsets, caption colour/size and SRT size limits.
+- **SSRF protection**: direct URL imports and remote probes resolve DNS and block private/loopback/link-local addresses unless `ALLOW_PRIVATE_MEDIA_URLS=true` is explicitly set.
+- **Rate limits** (per IP, in-memory): global API 1200/min, resolve 40/min, uploads 20 per 10 minutes, renders 30/min, diagnostics 6/min.
+- **Queue**: up to `MAX_CONCURRENT_JOBS` renders run at once; duplicates of an active render (same source, cut, format, crop, captions and title) are deduplicated to the same job.
+- **Failures**: FFmpeg/yt-dlp errors become friendly messages with a `hint` and code; temp job folders are deleted in `finally`; canceled jobs are aborted and never produce exports.
+- **Cleanup**: temp files older than 2 hours, stale sources after `SOURCE_TTL_HOURS`, and old clips after `CLIP_TTL_DAYS` (if non-zero) are removed on a schedule and at startup. Settings → Maintenance can trigger cleanup or wipe cached data manually.
+- **Security headers**: Helmet with a production CSP that allows only self, YouTube IFrame, Google Fonts and HTTPS media/thumbnails; no secrets or server paths are returned in API payloads.
+- **Basic auth** is optional but recommended on public deployments (`BASIC_AUTH_USER` + `BASIC_AUTH_PASS`).
+
+## Testing
+
+```bash
+npm run typecheck   # server + client TypeScript checks
+npm run build       # builds client and server
+
+# with a production server running on http://localhost:8787:
+npm run smoke       # uploads a generated FFmpeg sample, renders a 9:16 captioned clip, verifies with ffprobe, deletes test data
+```
+
+The GitHub **CI** workflow runs typecheck, build, starts the production server, runs the smoke test and checks SPA fallback routing. The smoke test needs `ffmpeg` and `ffprobe`; it uses only synthetic media and no platform credentials.
+
+## Project structure
+
+```
+.
+├── .devcontainer/devcontainer.json    # Codespaces / dev container (FFmpeg + yt-dlp + npm)
+├── .github/workflows/
+│   ├── ci.yml                         # typecheck, build, smoke test, SPA check
+│   └── docker-publish.yml             # build + push image to GHCR
+├── .gitattributes                     # LF line endings for the entrypoint and CI
+├── client/
+│   ├── public/favicon.svg
+│   ├── index.html
+│   ├── tailwind.config.js
+│   └── src/
+│       ├── App.tsx, main.tsx, index.css
+│       ├── components/                # AppShell, VideoStage, Timeline, SourceCard, JobCard, ui primitives
+│       ├── context/                   # Toast + Library (prefs, polling, data refresh)
+│       ├── lib/                       # api client, crop math, time formatting, SRT parsing, shared types
+│       └── pages/                     # Landing, Dashboard, YouTube, Kick, Import, Editor, Exports, Settings, NotFound
+├── server/
+│   └── src/
+│       ├── app.ts, index.ts, config.ts, types.ts
+│       ├── lib/                       # errors, exec, http, logger, net/SSRF, rateLimit, urls, zod schemas
+│       ├── routes/                    # sources, jobs/clips, system
+│       └── services/                  # ffmpeg, jobs queue, sources, youtube, kick, clips, storage, system
+├── scripts/smoke-test.mjs
+├── Dockerfile
+├── docker-entrypoint.sh
+├── docker-compose.yml
+├── render.yaml
+├── .env.example
+├── package.json                       # npm workspaces + concurrently dev script
+└── README.md
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE). You are responsible for ensuring you have the rights and permissions to clip and redistribute any content you process with ClipForge, and for complying with the terms of service of the platforms you use.

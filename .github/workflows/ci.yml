@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-smoke-test:
+    name: Typecheck, build, and smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build client and server
+        run: npm run build
+
+      - name: Ensure FFmpeg is available
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
+
+      - name: Start ClipForge
+        env:
+          NODE_ENV: production
+          PORT: 8787
+          STORAGE_DIR: ${{ runner.temp }}/clipforge-storage
+          RATE_LIMIT_DISABLED: "true"
+        run: |
+          node server/dist/index.js > "${{ runner.temp }}/clipforge.log" 2>&1 &
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8787/api/health >/dev/null 2>&1; then
+              echo "ClipForge is healthy"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "ClipForge failed to start"
+          cat "${{ runner.temp }}/clipforge.log"
+          exit 1
+
+      - name: Smoke test (upload, render, download)
+        run: node scripts/smoke-test.mjs
+
+      - name: Verify SPA is served
+        run: |
+          curl -fsS http://127.0.0.1:8787/ | grep -q 'id="root"'
+          curl -fsS http://127.0.0.1:8787/settings | grep -q 'id="root"'
+          echo "SPA routes served"
+
+      - name: Show server log
+        if: always()
+        run: cat "${{ runner.temp }}/clipforge.log" || true
