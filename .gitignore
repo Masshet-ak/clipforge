@@ -50,3 +50,6 @@ desktop.ini
 # Misc
 *.tsbuildinfo
 .cache/
+
+# Windows desktop launcher build output
+/ClipForge.exe

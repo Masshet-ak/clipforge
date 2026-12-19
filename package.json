@@ -19,6 +19,7 @@
     "start": "npm --workspace @clipforge/server run start",
     "typecheck": "npm --workspace @clipforge/server run typecheck && npm --workspace @clipforge/client run typecheck",
     "smoke": "node scripts/smoke-test.mjs",
+    "desktop:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-desktop.ps1",
     "clean": "node -e \"const fs=require('fs');for(const p of ['client/dist','server/dist'])fs.rmSync(p,{recursive:true,force:true})\""
   },
   "devDependencies": {

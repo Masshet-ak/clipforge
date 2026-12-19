@@ -88,6 +88,22 @@ $env:NODE_ENV = "production"; npm start
 
 Use **Settings → Diagnostics** in the app (or `POST /api/system/diagnostics`) to confirm FFmpeg, ffprobe, yt-dlp, libass, storage and network access.
 
+### Windows desktop app
+
+The `desktop/` folder contains a small Windows launcher that starts the local server and opens ClipForge in a clean app window, with a tray icon to reopen or stop it.
+
+```powershell
+npm run build
+npm run desktop:build
+.\ClipForge.exe
+```
+
+- `ClipForge.exe` is created in the project root. Keep it there — it is a launcher, not a portable bundle, and uses this project's `server/dist`, `client/dist`, `storage` and installed Node/FFmpeg/yt-dlp.
+- If ClipForge is already running on port 8787, the launcher reuses it instead of starting a second server.
+- Right-click the tray icon for **Open ClipForge**, **Open exports folder**, **Open server log**, and **Stop server and exit**.
+- This runs on your PC's network, so direct YouTube/Kick clipping works where those platforms allow your connection. It does not change Render's datacenter-IP limits.
+- Launcher source: `desktop/ClipForgeLauncher.cs`; build script: `scripts/build-desktop.ps1`.
+
 ## Configuration
 
 All configuration is server-side. Copy `.env.example` to `.env`; browser code never receives secrets.
@@ -382,6 +398,7 @@ The GitHub **CI** workflow runs typecheck, build, starts the production server, 
 │       ├── routes/                    # sources, jobs/clips, system
 │       └── services/                  # ffmpeg, jobs queue, sources, youtube, kick, clips, storage, system
 ├── scripts/smoke-test.mjs
+├── desktop/                           # Windows launcher (C# WinForms, tray icon, local server)
 ├── Dockerfile
 ├── docker-entrypoint.sh
 ├── docker-compose.yml
