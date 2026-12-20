@@ -59,8 +59,8 @@ namespace ClipForgeLauncher
                 {
                     MessageBox.Show(
                         "ClipForge could not start its local server.\n\n" +
-                        "Make sure Node.js is installed and the app has been built with:\n" +
-                        "npm run build\n\n" +
+                        "Make sure the complete ClipForge folder was extracted and nothing was moved out of it.\n" +
+                        "For source checkouts, run 'npm run build' first.\n\n" +
                         "Log file:\n" + _logPath,
                         "ClipForge",
                         MessageBoxButtons.OK,
@@ -143,6 +143,14 @@ namespace ClipForgeLauncher
             if (File.Exists(ffmpeg)) psi.EnvironmentVariables["FFMPEG_PATH"] = ffmpeg;
             if (File.Exists(ffprobe)) psi.EnvironmentVariables["FFPROBE_PATH"] = ffprobe;
             if (File.Exists(ytdlp)) psi.EnvironmentVariables["YTDLP_PATH"] = ytdlp;
+            string whisperCli = Path.Combine(binDir, "whisper", "whisper-cli.exe");
+            string whisperModel = Path.Combine(_root, "models", "ggml-base.bin");
+            if (File.Exists(whisperCli)) psi.EnvironmentVariables["WHISPER_CLI_PATH"] = whisperCli;
+            if (File.Exists(whisperModel)) psi.EnvironmentVariables["WHISPER_MODEL_PATH"] = whisperModel;
+            string llamaServer = Path.Combine(binDir, "llama", "llama-server.exe");
+            string llamaModel = Path.Combine(_root, "models", "qwen2.5-1.5b-instruct-q4_k_m.gguf");
+            if (File.Exists(llamaServer)) psi.EnvironmentVariables["LOCAL_LLM_SERVER_PATH"] = llamaServer;
+            if (File.Exists(llamaModel)) psi.EnvironmentVariables["LOCAL_LLM_MODEL_PATH"] = llamaModel;
             string existingPath = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
             psi.EnvironmentVariables["PATH"] = binDir + ";" + runtimeDir + ";" + existingPath;
 
@@ -409,8 +417,27 @@ namespace ClipForgeLauncher
                 {
                     if (!_server.HasExited)
                     {
-                        _server.Kill();
-                        _server.WaitForExit(5000);
+                        // Kill the whole tree so the built-in AI runtime also stops.
+                        try
+                        {
+                            ProcessStartInfo killInfo = new ProcessStartInfo();
+                            killInfo.FileName = "taskkill.exe";
+                            killInfo.Arguments = "/PID " + _server.Id + " /T /F";
+                            killInfo.UseShellExecute = false;
+                            killInfo.CreateNoWindow = true;
+                            using (Process kill = Process.Start(killInfo))
+                            {
+                                if (kill != null) kill.WaitForExit(5000);
+                            }
+                        }
+                        catch
+                        {
+                        }
+                        if (!_server.HasExited)
+                        {
+                            _server.Kill();
+                            _server.WaitForExit(5000);
+                        }
                     }
                 }
                 catch

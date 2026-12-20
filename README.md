@@ -12,7 +12,7 @@ A self-hosted clipping studio for **YouTube** and **Kick** livestreams and VODs.
 - [Architecture](#architecture)
 - [Quick start (local)](#quick-start-local)
 - [Configuration](#configuration)
-- [AI assistant (optional)](#ai-assistant-optional)
+- [AI assistant](#ai-assistant)
 - [How to upload to GitHub](#how-to-upload-to-github)
 - [How to deploy from GitHub](#how-to-deploy-from-github)
   - [Option A — Render Blueprint (recommended public URL)](#option-a--render-blueprint-recommended-public-url)
@@ -39,7 +39,7 @@ A self-hosted clipping studio for **YouTube** and **Kick** livestreams and VODs.
 - **Background render queue** — async jobs with FFmpeg, live progress, cancellation, concurrency limits, duplicate-job deduplication and clear error messages.
 - **Exports library** — stats, storage usage, posters, downloads (always as an attachment), per-clip delete and bulk cleanup.
 - **Settings & diagnostics** — tool checks (FFmpeg, ffprobe, yt-dlp, libass, storage, YouTube/Kick reachability), cleanup controls and editor defaults.
-- **AI assistant (optional)** — find ranked high-engagement moments from a transcript using a local Ollama model or any OpenAI-compatible endpoint, falling back automatically to transcript-based heuristics; generate clip-relative SRT captions from YouTube captions or an optional Whisper-compatible transcription service.
+- **AI assistant** — find ranked high-engagement moments from a transcript using an included built-in local model on the portable app (or your own Ollama / OpenAI-compatible provider), falling back automatically to transcript-based heuristics; generate clip-relative SRT captions from YouTube captions or built-in Whisper transcription on the portable app (or a configured Whisper-compatible service).
 - **One server process** — Express serves both the API and the built React app, so production deployment is a single container.
 
 ## Architecture
@@ -50,7 +50,7 @@ client/   React 18 + Vite 6 + Tailwind CSS 3 + TypeScript
           Preview: file <video>, HLS via hls.js, YouTube official IFrame API
 server/   Node.js + Express 4 + TypeScript (CommonJS)
           REST API, zod validation, rate limits, SSRF guards, async render queue
-          Optional AI: Ollama / OpenAI-compatible highlights, YouTube captions, Whisper transcription
+          AI: built-in llama.cpp / whisper.cpp local models, or Ollama / OpenAI-compatible endpoints
           FFmpeg: crop / scale / zoom, drawtext caption, libass subtitles, H.264 + AAC
           yt-dlp and HLS capture for Kick live streams
 ```
@@ -123,21 +123,23 @@ Outputs:
 - `dist-portable/ClipForge-Portable/` — ready-to-run folder
 - `dist-portable/ClipForge-Portable-win64.zip` — copy this to the other PC
 
-The script downloads and bundles Node.js 22 LTS, an FFmpeg/FFprobe release-essentials build with `libass`, `libx264` and `aac`, `yt-dlp.exe`, production-only server dependencies, the built client/server and `ClipForge.exe`. Downloads are cached in `%TEMP%\clipforge-portable-cache` between builds and resume if interrupted. If you already have the tools locally, pass `-FfmpegDir <folder with ffmpeg.exe + ffprobe.exe>` and/or `-YtDlpExe <path to yt-dlp.exe>` (or set `CLIPFORGE_FFMPEG_DIR` / `CLIPFORGE_YTDLP_EXE`) to skip those downloads.
+The script downloads and bundles Node.js 22 LTS, an FFmpeg/FFprobe release-essentials build with `libass`, `libx264` and `aac`, `yt-dlp.exe`, a CPU-only llama.cpp server with the Qwen2.5 1.5B Instruct model, whisper.cpp with the Whisper base model, production-only server dependencies, the built client/server and `ClipForge.exe`. AI highlight ranking and automatic captions therefore work out of the box without Ollama, Python, Node.js or any API key. Downloads are cached in `%TEMP%\clipforge-portable-cache` between builds and resume if interrupted. If you already have the tools/models locally, pass `-FfmpegDir`, `-YtDlpExe`, `-WhisperZip`, `-LlamaZip`, `-WhisperModelFile` and/or `-LlmModelFile` (or set the matching `CLIPFORGE_*` environment variables) to skip those downloads.
 
 On the other PC:
 
 1. Extract `ClipForge-Portable-win64.zip` to a writable folder.
-2. Run `ClipForge.exe`. No Node.js, Python, FFmpeg or yt-dlp installation is needed.
-3. Optional: right-click the tray icon → **Edit settings (.env)** to add `YOUTUBE_API_KEY`, then restart ClipForge.
+2. Run `ClipForge.exe`. No Node.js, Python, FFmpeg, yt-dlp, Ollama, API key or other installation is needed.
+3. Optional: right-click the tray icon → **Edit settings (.env)** to add `YOUTUBE_API_KEY` or override the built-in AI with a hosted provider, then restart ClipForge.
 4. Exports, uploads and settings stay inside that folder's `storage\` directory. Delete the folder to remove the app and its data.
+
+The first AI request loads the local model and can take 10–60 seconds on a CPU; later requests are faster. Keep the folder together and allow at least 3 GB of free disk space while extracting (about 1.6 GB afterward), plus room for your clips. If the local model cannot load on a low-memory PC, ClipForge still falls back to transcript-based highlight picks, YouTube captions and manually uploaded `.srt` files.
 
 Notes:
 
 - `.env`, `storage/` and logs are never included in the bundle; check before sharing a portable folder.
-- Optional AI uses Ollama running on that PC or a hosted provider configured in `.env` (tray → **Edit settings (.env)**). The bundle does not include Ollama or AI keys; YouTube captions, uploaded `.srt` files and transcript-based heuristic highlights work without any AI setup.
-- The ZIP is large because it carries Node.js, FFmpeg and yt-dlp. The local build is unsigned, so Windows SmartScreen may ask for confirmation (**More info → Run anyway**).
-- Bundled third-party software: Node.js (MIT), FFmpeg release essentials GPL build from gyan.dev, yt-dlp (Unlicense). See `README.txt` inside the bundle for links.
+- The portable bundle includes CPU-only `llama-server.exe` + Qwen2.5 1.5B Instruct (`models\qwen2.5-1.5b-instruct-q4_k_m.gguf`) for highlight ranking and `whisper-cli.exe` + Whisper base (`models\ggml-base.bin`) for automatic captions. They run locally on your PC; no media or transcript is sent to a third-party AI service unless you explicitly configure an external provider in `.env`. Models and runtime are pinned in `scripts/build-portable.ps1`.
+- The ZIP is large because it carries Node.js, FFmpeg, yt-dlp and the local AI models. The local build is unsigned, so Windows SmartScreen may ask for confirmation (**More info → Run anyway**).
+- Bundled third-party software: Node.js (MIT), FFmpeg release essentials GPL build from gyan.dev, yt-dlp (Unlicense), whisper.cpp (MIT), Whisper base model (MIT), llama.cpp (MIT) and Qwen2.5 1.5B Instruct (Apache-2.0). See `README.txt` inside the bundle for links and notices.
 - You can also build the portable ZIP in GitHub: **Actions → Build portable Windows app → Run workflow**, then download the `ClipForge-Portable-win64` artifact. The workflow also runs on `v*` tags.
 
 ## Configuration
@@ -168,43 +170,56 @@ All configuration is server-side. Copy `.env.example` to `.env`; browser code ne
 | `YTDLP_COOKIES_FILE` | – | Optional **server-side** path to a cookies file you are authorized to use. Not a workaround for bot checks or access controls; never commit it. |
 | `ALLOW_DIRECT_URL` | `true` | Allow direct MP4/HLS URL imports. |
 | `ALLOW_PRIVATE_MEDIA_URLS` | `false` | Keep `false` on public deployments to block SSRF to private networks. |
-| `AI_PROVIDER` | `auto` | AI text provider: `auto` probes local Ollama unless `AI_BASE_URL`/`AI_API_KEY` is set; `ollama`, `openai` or `off`. |
+| `AI_PROVIDER` | `auto` | AI text provider: `auto` uses `AI_BASE_URL`/`AI_API_KEY` if set, otherwise a bundled local model, otherwise local Ollama; `local`, `ollama`, `openai` or `off`. |
 | `AI_BASE_URL` | – | Ollama root URL (no `/v1`), or an OpenAI-compatible base URL ending in `/v1`. |
 | `AI_API_KEY` | – | Server-side key for an OpenAI-compatible text provider. Never sent to the browser. |
 | `AI_MODEL` | auto | Chat model name. Empty auto-picks an installed Ollama model; OpenAI defaults to `gpt-4o-mini`. |
 | `AI_TIMEOUT_SECONDS` | `240` | Timeout for one AI text-model request. |
 | `AI_MAX_ANALYZE_MINUTES` | `30` | Longest range sent for highlight analysis in one request (2–240). |
 | `AI_CAPTION_LANG` | `en` | Default language requested from YouTube captions and transcription. |
-| `AI_TRANSCRIBE_BASE_URL` | – | Optional Whisper-compatible transcription base URL (for example `https://api.openai.com/v1` or a local faster-whisper server). |
+| `AI_TRANSCRIBE_BASE_URL` | – | Optional Whisper-compatible transcription base URL (for example `https://api.openai.com/v1` or a local faster-whisper server). Overrides the built-in Whisper when set. |
 | `AI_TRANSCRIBE_API_KEY` | – | Key for the transcription endpoint. With only this set (no base URL), requests target OpenAI. |
 | `AI_TRANSCRIBE_MODEL` | `whisper-1` | Transcription model name. |
-| `AI_TRANSCRIBE_TIMEOUT_MINUTES` | `10` | Timeout for one transcription request. |
+| `AI_TRANSCRIBE_TIMEOUT_MINUTES` | `10` | Timeout for one transcription request (including built-in Whisper). |
+| `LOCAL_LLM_SERVER_PATH` | auto in portable | Path to bundled `bin\llama\llama-server.exe`; the portable launcher sets it automatically. |
+| `LOCAL_LLM_MODEL_PATH` | auto in portable | Path to bundled `models\qwen2.5-1.5b-instruct-q4_k_m.gguf`; must be set with the server path for built-in AI outside the portable app. |
+| `LOCAL_LLM_MODEL_NAME` | `qwen2.5-1.5b-instruct` | Model alias exposed by the bundled llama.cpp server. |
+| `LOCAL_LLM_CONTEXT_SIZE` | `16384` | Context window for the built-in local model. |
+| `LOCAL_LLM_THREADS` | `0` | CPU threads for the built-in model (`0` = llama.cpp auto). |
+| `LOCAL_LLM_STARTUP_TIMEOUT_SECONDS` | `90` | How long to wait for the built-in model to load. |
+| `WHISPER_CLI_PATH` | auto in portable | Path to bundled `bin\whisper\whisper-cli.exe`; the portable launcher sets it automatically. |
+| `WHISPER_MODEL_PATH` | auto in portable | Path to bundled `models\ggml-base.bin`; the portable launcher sets it automatically. |
+| `WHISPER_THREADS` | `0` | CPU threads for built-in Whisper (`0` = half of logical CPUs, capped at 8). |
 | `CAPTION_FONT` | `DejaVu Sans` (Linux) / `Arial` (Windows) | Font used for captions and subtitles; must exist on the host. |
 | `BASIC_AUTH_USER` / `BASIC_AUTH_PASS` | – | Optional HTTP Basic auth for the whole app (health check stays public). |
 | `RATE_LIMIT_DISABLED` | `false` | Only set `true` for tests/local development. |
 
 No API keys, cookies, tokens or credentials are included in this repository. `.gitignore` excludes `.env`, cookie files, `storage/`, `node_modules/` and build output.
 
-## AI assistant (optional)
+## AI assistant
 
-ClipForge's editor can rank highlight moments and generate SRT captions. Both features are optional: with no AI text provider, highlights still run from transcript pacing and hook keywords, and captions can always be uploaded as `.srt`.
+ClipForge's editor can rank highlight moments and generate SRT captions. The portable Windows bundle includes local CPU models (`llama.cpp` + Qwen2.5 1.5B for highlights, `whisper.cpp` + Whisper base for captions), so both features work immediately with no account, key, install or internet connection for the models.
+
+In a source checkout or server deployment (for example Render) these helpers are optional: configure an Ollama / OpenAI-compatible text provider and/or a Whisper-compatible transcription service, or rely on the built-in fallbacks — transcript-based highlight heuristics, YouTube captions via yt-dlp, and uploaded `.srt` files.
 
 ### Transcript sources
 
-1. **SRT in the editor** — when Subtitles (.srt) is active with valid cues, highlight analysis uses those cues (treated as relative to the clip start).
-2. **YouTube captions** — for YouTube sources, yt-dlp fetches manual captions first, then auto-generated captions in `AI_CAPTION_LANG`. It respects `YTDLP_COOKIES_FILE` and still surfaces bot-check, private, age and membership errors instead of bypassing them.
-3. **Whisper-compatible transcription** — for uploads, Kick recordings, direct URLs, or YouTube videos without captions. Set `AI_TRANSCRIBE_BASE_URL` (for example `https://api.openai.com/v1` or a local faster-whisper/Whisper server), `AI_TRANSCRIBE_API_KEY`, and optionally `AI_TRANSCRIBE_MODEL` (default `whisper-1`). ClipForge extracts the selected range as 16 kHz mono MP3 with FFmpeg and sends `POST {base}/audio/transcriptions`. `verbose_json` is requested first with an automatic `srt` retry. For the official OpenAI endpoint, `AI_API_KEY` is reused when no transcription key is set, and with only `AI_TRANSCRIBE_API_KEY` set (no base URL) requests target `https://api.openai.com/v1`.
+1. **Built-in Whisper (portable default)** — the bundled `whisper-cli.exe` + `ggml-base.bin` transcribe the extracted clip audio locally. Long Whisper segments are split into shorter readable caption cues with proportional timing. In a source checkout or server deployment, point `WHISPER_CLI_PATH` / `WHISPER_MODEL_PATH` at your own copies to use local Whisper there; `AI_TRANSCRIBE_BASE_URL` takes precedence everywhere, and in the portable app replace the files in `bin\whisper\` / `models\` to customize the bundled engine.
+2. **SRT in the editor** — when Subtitles (.srt) is active with valid cues, highlight analysis uses those cues (treated as relative to the clip start).
+3. **YouTube captions** — for YouTube sources, yt-dlp fetches manual captions first, then auto-generated captions in `AI_CAPTION_LANG`. It respects `YTDLP_COOKIES_FILE` and still surfaces bot-check, private, age and membership errors instead of bypassing them.
+4. **Whisper-compatible transcription** — for uploads, Kick recordings, direct URLs, or YouTube videos without captions. Set `AI_TRANSCRIBE_BASE_URL` (for example `https://api.openai.com/v1` or a local faster-whisper/Whisper server), `AI_TRANSCRIBE_API_KEY`, and optionally `AI_TRANSCRIBE_MODEL` (default `whisper-1`). ClipForge extracts the selected range as 16 kHz mono audio with FFmpeg and sends `POST {base}/audio/transcriptions`. `verbose_json` is requested first with an automatic `srt` retry. For the official OpenAI endpoint, `AI_API_KEY` is reused when no transcription key is set, and with only `AI_TRANSCRIBE_API_KEY` set (no base URL) requests target `https://api.openai.com/v1`. An explicit `AI_TRANSCRIBE_BASE_URL` takes precedence over built-in Whisper.
 
 ### Text model (highlight ranking)
 
-- **Local Ollama (default):** run Ollama and `ollama pull qwen3.5:4b` (any chat model works; ClipForge picks an installed model when `AI_MODEL` is empty). With `AI_PROVIDER=auto` and no `AI_BASE_URL`/`AI_API_KEY`, ClipForge probes `http://127.0.0.1:11434/api/tags`. Native `/api/chat` is called with `think:false` and a JSON format so reasoning models answer quickly; if an endpoint rejects `think`, it retries without it. CPU-only inference can still be slow — lower `AI_MAX_ANALYZE_MINUTES` or raise `AI_TIMEOUT_SECONDS` (default 240).
+- **Built-in local model (portable default):** `ClipForge.exe` detects `bin\llama\llama-server.exe` and `models\qwen2.5-1.5b-instruct-q4_k_m.gguf` and starts the CPU server on demand at a random loopback port, with a 16384-token context and JSON response format. The server stops with ClipForge. It needs no network, GPU or API key; on a CPU the first request can take 10–60 seconds, later requests are faster. In a source checkout or server deployment, set `LOCAL_LLM_SERVER_PATH` + `LOCAL_LLM_MODEL_PATH` (plus optional `LOCAL_LLM_CONTEXT_SIZE`, `LOCAL_LLM_THREADS`, `LOCAL_LLM_STARTUP_TIMEOUT_SECONDS`) to use your own llama.cpp build/model, or set `AI_PROVIDER=local` in `.env` to require it. In the portable app the bundled paths and files are used; replace the files in `bin\llama\` / `models\` to customize them.
+- **Local Ollama:** run Ollama and `ollama pull qwen3.5:4b` (any chat model works; ClipForge picks an installed model when `AI_MODEL` is empty). Set `AI_PROVIDER=ollama`; with `AI_PROVIDER=auto` and no hosted endpoint/bundled model, ClipForge probes `http://127.0.0.1:11434/api/tags`. Native `/api/chat` is called with `think:false` and a JSON format; if an endpoint rejects `think`, it retries without it. CPU-only Ollama models can be slow — lower `AI_MAX_ANALYZE_MINUTES` or raise `AI_TIMEOUT_SECONDS` (default 240).
 - **Remote Ollama:** set `AI_PROVIDER=ollama`, `AI_BASE_URL=http://host:11434`, and optionally `AI_MODEL`.
-- **OpenAI or any OpenAI-compatible API:** set `AI_PROVIDER=openai` (or `auto`), `AI_BASE_URL` (for example `https://api.openai.com/v1`, OpenRouter, Groq, LM Studio, vLLM), `AI_API_KEY`, and `AI_MODEL`. Keys are read only by the server and are never returned by status endpoints or included in the client bundle. For Ollama's own OpenAI-compatible `/v1` endpoint, prefer `AI_PROVIDER=ollama` with `AI_BASE_URL` and `AI_MODEL`.
+- **OpenAI or any OpenAI-compatible API:** set `AI_PROVIDER=openai` (or `auto`), `AI_BASE_URL` (for example `https://api.openai.com/v1`, OpenRouter, Groq, LM Studio, vLLM), `AI_API_KEY`, and `AI_MODEL`. Keys are read only by the server and are never returned by status endpoints or included in the client bundle. For Ollama's own OpenAI-compatible `/v1` endpoint, prefer `AI_PROVIDER=ollama` with `AI_BASE_URL` and `AI_MODEL`. A configured `AI_BASE_URL`/`AI_API_KEY` takes precedence over the built-in portable model in `auto` mode.
 - **Turn it off:** `AI_PROVIDER=off`.
 
 In the editor, **Find highlights** analyzes the whole video or the selected range. The server caps analysis at `AI_MAX_ANALYZE_MINUTES` and 24,000 transcript characters per request, ranks up to 6 moments, clamps suggestions to the analyzed range, and returns a title, opening hook, short reason and 1–100 score. **Use clip** loads a suggestion into the timeline. If the model is unavailable, times out, or returns unusable JSON, ClipForge falls back to transcript-based heuristic picks (hook keywords, pacing, sentence flow) and explains why in the response note.
 
-**Generate captions** runs on the current clip range, uses YouTube captions or transcription, shifts cue times so the SRT starts at `00:00`, clamps cues to the clip and `MAX_CLIP_SECONDS`, and loads the result into Subtitles (.srt) where it can be edited before rendering. AI highlight analysis and automatic captions are unavailable for live captures; use the VOD or an upload. Settings shows live AI status (text model, transcription, yt-dlp captions) and diagnostics include optional AI rows. `/api/ai/*` requests share a 30/minute per-IP rate limit. On Render (datacenter IPs), YouTube caption requests can still hit the platform bot check — configure a hosted transcription endpoint for uploaded recordings there.
+**Generate captions** runs on the current clip range, uses YouTube captions or built-in/configured transcription, shifts cue times so the SRT starts at `00:00`, clamps cues to the clip and `MAX_CLIP_SECONDS`, and loads the result into Subtitles (.srt) where it can be edited before rendering. AI highlight analysis and automatic captions are unavailable for live captures; use the VOD or an upload. Settings shows live AI status (text model, transcription, yt-dlp captions) and diagnostics include AI rows. `/api/ai/*` requests share a 30/minute per-IP rate limit. On Render (datacenter IPs), YouTube caption requests can still hit the platform bot check — configure a hosted transcription endpoint for uploaded recordings there.
 
 ## How to upload to GitHub
 

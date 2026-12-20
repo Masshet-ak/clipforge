@@ -33,6 +33,12 @@ function resolveFromRoot(value: string, fallback: string): string {
   return path.isAbsolute(target) ? target : path.resolve(repoRoot, target);
 }
 
+function envPath(name: string): string {
+  const value = envString(name);
+  if (!value) return '';
+  return path.isAbsolute(value) ? value : path.resolve(repoRoot, value);
+}
+
 function readVersion(): string {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
@@ -50,8 +56,8 @@ if (mediaModeRaw !== 'auto' && mediaModeRaw !== 'off') {
 }
 
 const aiProviderRaw = envString('AI_PROVIDER', 'auto').toLowerCase();
-if (!['auto', 'ollama', 'openai', 'off'].includes(aiProviderRaw)) {
-  throw new Error('AI_PROVIDER must be one of: auto, ollama, openai, off.');
+if (!['auto', 'local', 'ollama', 'openai', 'off'].includes(aiProviderRaw)) {
+  throw new Error('AI_PROVIDER must be one of: auto, local, ollama, openai, off.');
 }
 
 const basicAuthUser = envString('BASIC_AUTH_USER');
@@ -101,9 +107,10 @@ export const config = {
 
   captionFont: envString('CAPTION_FONT') || (process.platform === 'win32' ? 'Arial' : 'DejaVu Sans'),
 
-  // AI assistant (optional). Text generation defaults to a local Ollama server when
-  // reachable; any OpenAI-compatible chat endpoint can be used instead.
-  aiProvider: aiProviderRaw as 'auto' | 'ollama' | 'openai' | 'off',
+  // AI assistant (optional). The portable Windows bundle includes a small local
+  // llama.cpp model and whisper.cpp model; developers can instead point at Ollama,
+  // an OpenAI-compatible API, or any Whisper-compatible endpoint.
+  aiProvider: aiProviderRaw as 'auto' | 'local' | 'ollama' | 'openai' | 'off',
   aiBaseUrl: envString('AI_BASE_URL'),
   aiApiKey: envString('AI_API_KEY'),
   aiModel: envString('AI_MODEL'),
@@ -114,6 +121,16 @@ export const config = {
   aiTranscribeApiKey: envString('AI_TRANSCRIBE_API_KEY'),
   aiTranscribeModel: envString('AI_TRANSCRIBE_MODEL', 'whisper-1') || 'whisper-1',
   aiTranscribeTimeoutMs: envInt('AI_TRANSCRIBE_TIMEOUT_MINUTES', 10, 1, 60) * 60 * 1000,
+
+  localLlmServerPath: envPath('LOCAL_LLM_SERVER_PATH'),
+  localLlmModelPath: envPath('LOCAL_LLM_MODEL_PATH'),
+  localLlmModelName: envString('LOCAL_LLM_MODEL_NAME', 'qwen2.5-1.5b-instruct') || 'qwen2.5-1.5b-instruct',
+  localLlmContextSize: envInt('LOCAL_LLM_CONTEXT_SIZE', 16384, 2048, 32768),
+  localLlmThreads: envInt('LOCAL_LLM_THREADS', 0, 0, 64),
+  localLlmStartupTimeoutMs: envInt('LOCAL_LLM_STARTUP_TIMEOUT_SECONDS', 90, 10, 300) * 1000,
+  whisperCliPath: envPath('WHISPER_CLI_PATH'),
+  whisperModelPath: envPath('WHISPER_MODEL_PATH'),
+  whisperThreads: envInt('WHISPER_THREADS', 0, 0, 64),
 
   basicAuth:
     basicAuthUser && basicAuthPass ? { user: basicAuthUser, pass: basicAuthPass } : null,

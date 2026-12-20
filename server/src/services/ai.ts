@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { config } from '../config';
 import { AppError } from '../lib/errors';
@@ -17,6 +18,11 @@ import type {
   SourceRecord,
 } from '../types';
 import { parseSrt, type SrtCue } from './ffmpeg';
+import {
+  ensureLocalLlmServer,
+  localLlmFiles,
+  localWhisperFiles,
+} from './localAi';
 import { getSourceMedia, requireSource } from './sources';
 import { resolveInside, storagePaths } from './storage';
 import { getTools } from './system';
@@ -38,8 +44,8 @@ const HOOK_WORDS =
 /* ------------------------------------------------------------------ */
 
 interface ResolvedTextProvider {
-  provider: 'ollama' | 'openai';
-  /** Ollama root (no /v1 suffix) or OpenAI-compatible base ending in /v1. */
+  provider: 'local' | 'ollama' | 'openai';
+  /** Ollama root (no /v1 suffix), OpenAI-compatible base ending in /v1, or a local marker. */
   baseUrl: string;
   apiKey?: string;
   model: string;
@@ -52,11 +58,13 @@ interface TextResolution {
 }
 
 interface TranscribeProvider {
-  provider: 'openai' | 'openai-compatible';
+  provider: 'openai' | 'openai-compatible' | 'local-whisper';
   baseUrl: string;
   apiKey?: string;
   model: string;
   label: string;
+  cliPath?: string;
+  modelPath?: string;
 }
 
 interface TranscriptionResolution {
@@ -201,8 +209,45 @@ async function doResolveTextProvider(): Promise<TextResolution> {
   }
   if (mode === 'ollama') return probeOllama(true);
   if (mode === 'openai') return probeOpenAi();
+  if (mode === 'local') return probeLocalText(true);
   if (config.aiBaseUrl || config.aiApiKey) return probeOpenAi();
+  const bundled = localLlmFiles();
+  if (bundled) return probeLocalText(false);
   return probeOllama(false);
+}
+
+function probeLocalText(explicit: boolean): TextResolution {
+  const files = localLlmFiles();
+  if (!files) {
+    return {
+      status: {
+        available: false,
+        provider: explicit ? 'local' : 'none',
+        label: explicit ? 'Built-in AI (unavailable)' : 'Not configured',
+        local: true,
+        reason: explicit
+          ? 'The built-in AI files were not found. Re-extract the complete portable folder, or set AI_PROVIDER=ollama/openai and configure a provider.'
+          : 'No built-in AI model or Ollama server is available.',
+      },
+      provider: null,
+    };
+  }
+  const provider: ResolvedTextProvider = {
+    provider: 'local',
+    baseUrl: '',
+    model: files.modelName,
+    label: files.label,
+  };
+  return {
+    status: {
+      available: true,
+      provider: 'local',
+      model: files.modelName,
+      label: files.label,
+      local: true,
+    },
+    provider,
+  };
 }
 
 async function probeOllama(explicit: boolean): Promise<TextResolution> {
@@ -371,12 +416,32 @@ function resolveTranscription(textProvider: ResolvedTextProvider | null): Transc
   let key = '';
   let fromTextProvider = false;
 
+  const bundledWhisper = localWhisperFiles();
+
   if (explicitBase) {
     base = stripTrailingSlash(explicitBase);
     key = explicitKey || config.aiApiKey.trim();
   } else if (explicitKey) {
     base = 'https://api.openai.com/v1';
     key = explicitKey;
+  } else if (bundledWhisper) {
+    const provider: TranscribeProvider = {
+      provider: 'local-whisper',
+      baseUrl: '',
+      model: bundledWhisper.modelName,
+      label: bundledWhisper.label,
+      cliPath: bundledWhisper.cliPath,
+      modelPath: bundledWhisper.modelPath,
+    };
+    return {
+      status: {
+        available: true,
+        provider: provider.provider,
+        model: bundledWhisper.modelName,
+        label: bundledWhisper.label,
+      },
+      provider,
+    };
   } else if (
     textProvider?.provider === 'openai' &&
     isOfficialOpenAi(textProvider.baseUrl) &&
@@ -503,6 +568,14 @@ async function callTextModel(
   messages: ChatMessage[],
   maxTokens: number,
 ): Promise<string> {
+  let baseUrl = provider.baseUrl;
+  let requestModel = provider.model;
+  if (provider.provider === 'local') {
+    const server = await ensureLocalLlmServer();
+    baseUrl = `${server.baseUrl}/v1`;
+    requestModel = server.modelName;
+  }
+
   if (provider.provider === 'ollama') {
     const send = (includeThink: boolean) =>
       fetch(`${provider.baseUrl}/api/chat`, {
@@ -562,11 +635,16 @@ async function callTextModel(
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (provider.apiKey) headers.Authorization = `Bearer ${provider.apiKey}`;
   const body: Record<string, unknown> = {
-    model: provider.model,
+    model: requestModel,
     messages,
     stream: false,
   };
-  if (/^(o[1-9]|gpt-5)/i.test(provider.model)) {
+  if (provider.provider === 'local') {
+    body.max_tokens = maxTokens;
+    body.temperature = 0.2;
+    body.top_p = 0.9;
+    body.response_format = { type: 'json_object' };
+  } else if (/^(o[1-9]|gpt-5)/i.test(requestModel)) {
     body.max_completion_tokens = maxTokens;
   } else {
     body.max_tokens = maxTokens;
@@ -575,7 +653,7 @@ async function callTextModel(
 
   let response: Response;
   try {
-    response = await fetch(`${provider.baseUrl}/chat/completions`, {
+    response = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
@@ -702,6 +780,64 @@ function finalizeCues(cues: SrtCue[]): SrtCue[] {
   return deduped
     .filter((cue) => cue.end - cue.start >= 0.15)
     .map((cue) => ({ start: round3(cue.start), end: round3(cue.end), text: cue.text }));
+}
+
+function splitTranscriptCues(cues: SrtCue[]): SrtCue[] {
+  const maxChars = 42;
+  const maxSeconds = 4;
+  const output: SrtCue[] = [];
+  for (const cue of cues) {
+    const text = cue.text.replace(/\s+/g, ' ').trim();
+    const duration = cue.end - cue.start;
+    if (!text) continue;
+    if (text.length <= maxChars && duration <= maxSeconds) {
+      output.push({ ...cue, text });
+      continue;
+    }
+    const words = text.split(/\s+/).filter(Boolean);
+    if (words.length <= 1) {
+      output.push({ ...cue, text });
+      continue;
+    }
+    const chunks: string[][] = [];
+    let current: string[] = [];
+    let currentLength = 0;
+    const flush = () => {
+      if (current.length) {
+        chunks.push(current);
+        current = [];
+        currentLength = 0;
+      }
+    };
+    for (const word of words) {
+      const nextLength = currentLength + (current.length ? 1 : 0) + word.length;
+      if (current.length && nextLength > maxChars) flush();
+      current.push(word);
+      currentLength += (currentLength ? 1 : 0) + word.length;
+      if (/[.!?]$/.test(word) && currentLength >= 24) flush();
+    }
+    flush();
+    if (chunks.length <= 1) {
+      output.push({ ...cue, text });
+      continue;
+    }
+    const weights = chunks.map((chunk) => chunk.join(' ').length + 1);
+    const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+    let cursor = cue.start;
+    for (let index = 0; index < chunks.length; index += 1) {
+      const end =
+        index === chunks.length - 1
+          ? cue.end
+          : cursor + (duration * weights[index]) / totalWeight;
+      output.push({
+        start: round3(cursor),
+        end: round3(end),
+        text: chunks[index].join(' '),
+      });
+      cursor = end;
+    }
+  }
+  return finalizeCues(output);
 }
 
 function parseJson3Captions(raw: string): SrtCue[] {
@@ -953,6 +1089,7 @@ async function extractAudioTrack(
   start: number,
   duration: number,
   outputPath: string,
+  format: 'mp3' | 'wav' = 'mp3',
 ): Promise<void> {
   const args = ['-hide_banner', '-y', '-nostdin', '-loglevel', 'error'];
   if (input.kind === 'file') {
@@ -970,18 +1107,12 @@ async function extractAudioTrack(
       duration.toFixed(3),
     );
   }
-  args.push(
-    '-vn',
-    '-ac',
-    '1',
-    '-ar',
-    '16000',
-    '-c:a',
-    'libmp3lame',
-    '-b:a',
-    '32k',
-    outputPath,
-  );
+  args.push('-vn', '-ac', '1', '-ar', '16000');
+  if (format === 'wav') {
+    args.push('-c:a', 'pcm_s16le', outputPath);
+  } else {
+    args.push('-c:a', 'libmp3lame', '-b:a', '32k', outputPath);
+  }
 
   const result = await execCapture(config.ffmpegPath, args, {
     timeoutMs: config.jobTimeoutMs,
@@ -1001,12 +1132,12 @@ async function extractAudioTrack(
   if (result.code !== 0) {
     log.warn(`AI audio extraction failed (${result.code}): ${result.stderr.slice(-1200)}`);
     const lower = result.stderr.toLowerCase();
-    if (lower.includes('libmp3lame') || (lower.includes('unknown encoder') && lower.includes('mp3'))) {
+    if (lower.includes('libmp3lame') || (lower.includes('unknown encoder') && lower.includes('mp3')) || lower.includes('encoder')) {
       throw new AppError(
         500,
         'FFMPEG_ENCODER_MISSING',
-        'This FFmpeg build cannot encode MP3 audio for transcription.',
-        'Install a full FFmpeg build with libmp3lame, or use YouTube captions/SRT files.',
+        'This FFmpeg build cannot encode audio for transcription.',
+        'Install a full FFmpeg build with PCM/MP3 audio encoders, or use YouTube captions/SRT files.',
       );
     }
     throw new AppError(
@@ -1026,10 +1157,11 @@ async function prepareTranscriptionAudio(
   source: SourceRecord,
   start: number,
   end: number,
+  format: 'mp3' | 'wav' = 'mp3',
 ): Promise<{ dir: string; path: string; duration: number }> {
   const dir = resolveInside(storagePaths.tmp, `ai-${crypto.randomUUID()}`);
   await fsp.mkdir(dir, { recursive: true });
-  const outputPath = path.join(dir, 'audio.mp3');
+  const outputPath = path.join(dir, format === 'wav' ? 'audio.wav' : 'audio.mp3');
   try {
     if (source.platform === 'youtube') {
       const downloaded = await downloadYouTubeSegment(source, start, end, dir, () => {});
@@ -1038,6 +1170,7 @@ async function prepareTranscriptionAudio(
         0,
         Math.max(0.5, end - start),
         outputPath,
+        format,
       );
     } else {
       const media = await getSourceMedia(source.id);
@@ -1047,6 +1180,7 @@ async function prepareTranscriptionAudio(
           start,
           Math.max(0.5, end - start),
           outputPath,
+          format,
         );
       } else {
         await extractAudioTrack(
@@ -1058,6 +1192,7 @@ async function prepareTranscriptionAudio(
           start,
           Math.max(0.5, end - start),
           outputPath,
+          format,
         );
       }
     }
@@ -1068,14 +1203,96 @@ async function prepareTranscriptionAudio(
   }
 }
 
+async function transcribeLocalWhisper(
+  provider: TranscribeProvider,
+  audioPath: string,
+  duration: number,
+  languageCode: string,
+): Promise<SrtCue[]> {
+  const cliPath = provider.cliPath || '';
+  const modelPath = provider.modelPath || '';
+  if (!cliPath || !modelPath) {
+    throw new AppError(
+      503,
+      'LOCAL_WHISPER_MISSING',
+      'The built-in transcription files are missing.',
+      'Re-extract the complete portable folder, then restart ClipForge.',
+    );
+  }
+  const outputBase = path.join(path.dirname(audioPath), 'whisper-transcript');
+  const threads =
+    config.whisperThreads > 0
+      ? config.whisperThreads
+      : Math.max(2, Math.min(8, Math.floor(os.cpus().length / 2) || 4));
+  const args = [
+    '-m',
+    modelPath,
+    '-f',
+    audioPath,
+    '-l',
+    /^[a-z]{2,3}$/.test(languageCode) ? languageCode : 'en',
+    '-t',
+    String(threads),
+    '-osrt',
+    '-of',
+    outputBase,
+    '-np',
+  ];
+  const result = await execCapture(cliPath, args, {
+    timeoutMs: config.aiTranscribeTimeoutMs,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (result.errorMessage?.includes('ENOENT') || result.errorMessage?.includes('EACCES')) {
+    throw new AppError(
+      500,
+      'LOCAL_WHISPER_MISSING',
+      'The built-in transcription tool could not start.',
+      'Check that bin\\whisper\\whisper-cli.exe and its DLLs are present, then restart ClipForge.',
+    );
+  }
+  if (result.timedOut) {
+    throw new AppError(
+      504,
+      'AI_TIMEOUT',
+      'The built-in transcription timed out.',
+      'Try a shorter range, lower WHISPER_THREADS, or raise AI_TRANSCRIBE_TIMEOUT_MINUTES.',
+    );
+  }
+  if (result.code !== 0) {
+    const detail = result.stderr
+      .replace(/\x1b\[[0-9;]*m/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(-300);
+    log.warn(`Built-in Whisper failed (code ${result.code}): ${detail}`);
+    throw new AppError(
+      502,
+      'AI_TRANSCRIPTION_FAILED',
+      'The built-in transcription engine could not transcribe this audio.',
+      'Try a shorter range with clear speech, or upload an .srt subtitle file in the editor.',
+    );
+  }
+  const raw = await fsp.readFile(`${outputBase}.srt`, 'utf8').catch(() => '');
+  const cues = splitTranscriptCues(clampCuesToRange(parseSrt(raw), 0, Math.max(0.5, duration), false));
+  if (!cues.length) {
+    const detail = result.stderr.replace(/\s+/g, ' ').trim().slice(-300);
+    if (detail) log.warn(`Built-in Whisper returned no cues for ${audioPath}: ${detail}`);
+  }
+  return cues;
+}
+
 async function transcribeAudio(
   provider: TranscribeProvider,
   audioPath: string,
   duration: number,
   language?: string,
 ): Promise<SrtCue[]> {
-  const buffer = await fsp.readFile(audioPath);
   const languageCode = (language ?? captionLanguage()).split('-')[0].toLowerCase();
+  if (provider.provider === 'local-whisper') {
+    return transcribeLocalWhisper(provider, audioPath, duration, languageCode);
+  }
+
+  const buffer = await fsp.readFile(audioPath);
   const send = async (format: 'verbose_json' | 'srt') => {
     const form = new FormData();
     const bytes = new Uint8Array(buffer);
@@ -1118,7 +1335,7 @@ async function transcribeAudio(
   }
 
   const clampRelative = (cues: SrtCue[]): SrtCue[] =>
-    clampCuesToRange(cues, 0, Math.max(0.5, duration), false);
+    splitTranscriptCues(clampCuesToRange(cues, 0, Math.max(0.5, duration), false));
 
   if (parsed && typeof parsed === 'object') {
     const data = parsed as {
@@ -1616,7 +1833,12 @@ export async function suggestHighlights(input: HighlightRequest): Promise<AiHigh
         'Upload or paste an .srt subtitle file in the editor, or configure AI_TRANSCRIBE_BASE_URL and AI_TRANSCRIBE_API_KEY (Whisper-compatible) on the server.',
       );
     }
-    const audio = await prepareTranscriptionAudio(source, range.start, range.end);
+    const audio = await prepareTranscriptionAudio(
+      source,
+      range.start,
+      range.end,
+      transcription.provider.provider === 'local-whisper' ? 'wav' : 'mp3',
+    );
     try {
       const rawCues = await transcribeAudio(
         transcription.provider,
@@ -1825,7 +2047,12 @@ export async function generateSubtitles(input: SubtitleRequest): Promise<AiSubti
       );
     }
 
-    const audio = await prepareTranscriptionAudio(source, range.start, range.end);
+    const audio = await prepareTranscriptionAudio(
+      source,
+      range.start,
+      range.end,
+      transcription.provider.provider === 'local-whisper' ? 'wav' : 'mp3',
+    );
     try {
       const rawCues = await transcribeAudio(
         transcription.provider,

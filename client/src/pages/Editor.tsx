@@ -1235,7 +1235,7 @@ function EditorSession({ source }: { source: PublicSource }) {
                   ? `Using ${aiStatus.text.label}.`
                   : aiStatus?.text.reason
                     ? `${aiStatus.text.reason} Transcript-based heuristics will be used instead.`
-                    : 'Uses a local Ollama model or your configured OpenAI-compatible provider when available, with transcript-based heuristics as a fallback.'}
+                    : 'Uses a built-in local model, Ollama, or your configured OpenAI-compatible provider when available, with transcript-based heuristics as a fallback.'}
                 {highlightScope === 'selection' && captionMode === 'srt' && srtCues.length > 0
                   ? ' The editor subtitles are reused as the transcript.'
                   : ''}
@@ -1521,10 +1521,10 @@ function EditorSession({ source }: { source: PublicSource }) {
                   <p className="mt-0.5 text-[11px] leading-relaxed text-ink-400">
                     {canAutoCaption
                       ? source.platform === 'youtube'
-                        ? 'Uses YouTube captions for this video (or your transcription service) and retimes the SRT to this clip range, starting at 00:00.'
-                        : 'Transcribes the selected clip range with your configured transcription service and retimes the SRT to start at 00:00.'
+                        ? 'Uses YouTube captions for this video (or built-in transcription) and retimes the SRT to this clip range, starting at 00:00.'
+                        : 'Transcribes the selected clip range with the built-in or configured transcription engine and retimes the SRT to start at 00:00.'
                       : aiStatus
-                        ? 'Automatic captions need AI_TRANSCRIBE_BASE_URL + AI_TRANSCRIBE_API_KEY on the server, a YouTube video with captions, or an uploaded .srt.'
+                        ? 'Automatic captions need the built-in transcription files, AI_TRANSCRIBE_BASE_URL + AI_TRANSCRIBE_API_KEY, YouTube captions, or an uploaded .srt.'
                         : 'Checking caption sources…'}
                   </p>
                 </div>

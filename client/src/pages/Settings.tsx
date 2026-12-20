@@ -47,7 +47,7 @@ const ENV_NOTES: Array<{ name: string; description: string; fallback: string }> 
   { name: 'YOUTUBE_MEDIA_MODE', description: '“auto” allows server-side yt-dlp segment downloads; “off” disables them.', fallback: 'auto' },
   { name: 'ALLOW_DIRECT_URL', description: 'Allow importing direct MP4 / HLS links.', fallback: 'true' },
   { name: 'ALLOW_PRIVATE_MEDIA_URLS', description: 'Allow direct URLs that resolve to private or loopback addresses.', fallback: 'false' },
-  { name: 'AI_PROVIDER', description: 'AI text provider: auto probes local Ollama, or use ollama / openai / off.', fallback: 'auto' },
+  { name: 'AI_PROVIDER', description: 'AI text provider: auto uses a hosted endpoint, bundled local model or Ollama; also local / ollama / openai / off.', fallback: 'auto' },
   { name: 'AI_BASE_URL', description: 'Ollama root URL, or an OpenAI-compatible base URL ending in /v1.', fallback: 'not set' },
   { name: 'AI_API_KEY', description: 'Server-side key for an OpenAI-compatible text provider. Never sent to the browser.', fallback: 'not set' },
   { name: 'AI_MODEL', description: 'Chat model name. Empty auto-picks an installed Ollama model.', fallback: 'auto' },
@@ -56,8 +56,12 @@ const ENV_NOTES: Array<{ name: string; description: string; fallback: string }> 
   { name: 'AI_TRANSCRIBE_MODEL', description: 'Transcription model name sent to the endpoint above.', fallback: 'whisper-1' },
   { name: 'AI_CAPTION_LANG', description: 'Default caption / transcript language requested from YouTube and transcription.', fallback: 'en' },
   { name: 'AI_MAX_ANALYZE_MINUTES', description: 'Longest range sent for highlight analysis in one request (minutes).', fallback: '30' },
-  { name: 'AI_TIMEOUT_SECONDS', description: 'Timeout for a single AI text-model request. Local CPU-only Ollama models can be slow.', fallback: '240' },
-  { name: 'AI_TRANSCRIBE_TIMEOUT_MINUTES', description: 'Timeout for a single transcription request.', fallback: '10' },
+  { name: 'AI_TIMEOUT_SECONDS', description: 'Timeout for a single AI text-model request. Local CPU-only models can be slow.', fallback: '240' },
+  { name: 'AI_TRANSCRIBE_TIMEOUT_MINUTES', description: 'Timeout for a single transcription request (including the built-in Whisper model).', fallback: '10' },
+  { name: 'LOCAL_LLM_SERVER_PATH', description: 'Built-in llama-server.exe path. The portable launcher sets this automatically.', fallback: 'auto' },
+  { name: 'LOCAL_LLM_MODEL_PATH', description: 'Built-in GGUF chat model path. The portable launcher sets this automatically.', fallback: 'auto' },
+  { name: 'WHISPER_CLI_PATH', description: 'Built-in whisper-cli.exe path. The portable launcher sets this automatically.', fallback: 'auto' },
+  { name: 'WHISPER_MODEL_PATH', description: 'Built-in Whisper .bin model path. The portable launcher sets this automatically.', fallback: 'auto' },
 ];
 
 export default function SettingsPage() {
@@ -370,8 +374,10 @@ export default function SettingsPage() {
                   AI assistant
                 </h2>
                 <p className="mt-1 text-sm leading-relaxed text-ink-400">
-                  Optional helpers for finding highlights. Without a text model, ClipForge still ranks moments from the
-                  transcript. Provider keys stay on the server and never reach the browser.
+                  Optional helpers for finding highlights and generating captions. The portable Windows app includes
+                  local models, so these work without any setup; server deployments can use Ollama or OpenAI-compatible
+                  providers and still fall back to transcript heuristics. Provider keys stay on the server and never
+                  reach the browser.
                 </p>
               </div>
               <Button

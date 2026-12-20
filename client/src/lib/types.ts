@@ -179,7 +179,7 @@ export interface Prefs {
 
 export interface AiTextStatus {
   available: boolean;
-  provider: 'ollama' | 'openai' | 'none';
+  provider: 'local' | 'ollama' | 'openai' | 'none';
   model?: string;
   label: string;
   local: boolean;

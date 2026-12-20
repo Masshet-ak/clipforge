@@ -5,6 +5,7 @@ import { config } from './config';
 import { log } from './lib/logger';
 import { cleanupExpiredClips, initClips } from './services/clips';
 import { hasActiveJobForSource, pruneJobs } from './services/jobs';
+import { stopLocalLlmServer } from './services/localAi';
 import { cleanupSources, initSources } from './services/sources';
 import {
   cleanupOldTemp,
@@ -63,6 +64,7 @@ async function main(): Promise<void> {
 
   const shutdown = (signal: string, instance: http.Server) => {
     log.info(`Received ${signal}; shutting down.`);
+    stopLocalLlmServer();
     instance.close(() => process.exit(0));
     setTimeout(() => process.exit(1), 5000).unref();
   };

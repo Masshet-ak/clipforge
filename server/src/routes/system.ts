@@ -24,7 +24,7 @@ systemRouter.post(
       const ai = await getAiStatus();
       results.push({
         id: 'ai-text',
-        label: 'AI text assistant (optional)',
+        label: 'AI highlight ranking',
         ok: ai.text.provider === 'none' ? true : ai.text.available,
         detail: ai.text.available
           ? `${ai.text.label}${ai.text.local ? ' (local)' : ''}`
@@ -32,7 +32,7 @@ systemRouter.post(
       });
       results.push({
         id: 'ai-transcription',
-        label: 'AI transcription (optional)',
+        label: 'AI transcription & captions',
         ok: true,
         detail: ai.transcription.available
           ? ai.transcription.label
