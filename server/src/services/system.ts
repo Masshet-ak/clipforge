@@ -4,6 +4,7 @@ import { config } from '../config';
 import { execCapture } from '../lib/exec';
 import { log } from '../lib/logger';
 import type { SystemStatus } from '../types';
+import { checkKickReachability } from './kick';
 import { getDiskStats, storagePaths } from './storage';
 import { getYoutubeCookiesStatus } from './youtubeCookies';
 
@@ -247,7 +248,7 @@ export async function runDiagnostics(): Promise<DiagnosticResult[]> {
       : `Request failed${youtubeCheck.status ? ` (HTTP ${youtubeCheck.status})` : ''}. Check network access or the API key.`,
   });
 
-  const kickCheck = await checkReachability('https://kick.com/api/v2/channels/xqc', 8000);
+  const kickCheck = await checkKickReachability(8000);
   results.push({
     id: 'kick',
     label: 'Kick public API',

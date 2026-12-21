@@ -1,8 +1,17 @@
 import crypto from 'node:crypto';
+import http from 'node:http';
+import https from 'node:https';
+import { promisify } from 'node:util';
+import zlib from 'node:zlib';
 import { AppError } from '../lib/errors';
 import { log } from '../lib/logger';
 import type { KickChannelInfo, KickVodSummary, SourceRecord } from '../types';
 import { probeMedia } from './ffmpeg';
+
+const gunzip = promisify(zlib.gunzip);
+const inflate = promisify(zlib.inflate);
+const inflateRaw = promisify(zlib.inflateRaw);
+const brotliDecompress = promisify(zlib.brotliDecompress);
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
@@ -85,25 +94,116 @@ function mapKickHttpError(status: number, context: string): AppError {
   return new AppError(502, 'KICK_API_ERROR', `Kick returned an unexpected error (HTTP ${status}) while loading the ${context}.`);
 }
 
-async function kickFetch(url: string, accept: string, timeoutMs = 25000): Promise<Response> {
-  try {
-    return await fetch(url, {
-      headers: {
-        'User-Agent': UA,
-        Accept: accept,
-        'Accept-Language': 'en-US,en;q=0.9',
-        Referer: `${KICK_BASE}/`,
-        Origin: KICK_BASE,
+interface KickHttpResponse {
+  ok: boolean;
+  status: number;
+  url: string;
+  text(): Promise<string>;
+  json(): Promise<unknown>;
+}
+
+function requestKickOnce(
+  target: URL,
+  accept: string,
+  timeoutMs: number,
+): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: Buffer }> {
+  const transport = target.protocol === 'http:' ? http : https;
+  return new Promise((resolve, reject) => {
+    const request = transport.request(
+      target,
+      {
+        method: 'GET',
+        headers: {
+          'User-Agent': UA,
+          Accept: accept,
+          'Accept-Language': 'en-US,en;q=0.9',
+          'Accept-Encoding': 'gzip, deflate, br',
+          Referer: `${KICK_BASE}/`,
+          Origin: KICK_BASE,
+        },
+        signal: AbortSignal.timeout(timeoutMs),
       },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+      (response) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () => {
+          resolve({
+            status: response.statusCode ?? 0,
+            headers: response.headers,
+            body: Buffer.concat(chunks),
+          });
+        });
+        response.on('error', reject);
+      },
+    );
+    request.on('error', reject);
+    request.end();
+  });
+}
+
+async function decodeKickBody(body: Buffer, encoding: string | undefined): Promise<Buffer> {
+  const value = (encoding || '').toLowerCase().trim();
+  if (!value || value === 'identity') return body;
+  if (value === 'gzip' || value === 'x-gzip') return gunzip(body);
+  if (value === 'deflate') {
+    try {
+      return await inflate(body);
+    } catch {
+      return inflateRaw(body);
+    }
+  }
+  if (value === 'br') return brotliDecompress(body);
+  return body;
+}
+
+async function requestKick(url: string, accept: string, timeoutMs: number, redirects = 0): Promise<KickHttpResponse> {
+  const target = new URL(url);
+  if (target.protocol !== 'https:' && target.protocol !== 'http:') {
+    throw new Error('Unsupported Kick URL protocol.');
+  }
+  const { status, headers, body } = await requestKickOnce(target, accept, timeoutMs);
+  const location = headers.location;
+  if (location && [301, 302, 303, 307, 308].includes(status) && redirects < 5) {
+    return requestKick(new URL(location, target).toString(), accept, timeoutMs, redirects + 1);
+  }
+  const contentEncoding = Array.isArray(headers['content-encoding'])
+    ? headers['content-encoding'][0]
+    : headers['content-encoding'];
+  const text = (await decodeKickBody(body, contentEncoding)).toString('utf8');
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    url: target.toString(),
+    text: async () => text,
+    json: async () => JSON.parse(text) as unknown,
+  };
+}
+
+// Kick's edge security layer rejects Node's built-in fetch (undici) client
+// with HTTP 403 "Request blocked by security policy", even when the same
+// request succeeds from curl or a browser. Use Node's native http/https client
+// for Kick requests instead of global fetch.
+async function kickFetch(url: string, accept: string, timeoutMs = 25000): Promise<KickHttpResponse> {
+  try {
+    return await requestKick(url, accept, timeoutMs);
   } catch (error) {
     const name = (error as Error)?.name;
     if (name === 'TimeoutError' || name === 'AbortError') {
       throw new AppError(504, 'KICK_TIMEOUT', 'Kick did not respond in time.', 'Try again in a moment.');
     }
     throw new AppError(502, 'KICK_UNREACHABLE', 'Kick could not be reached from the server.');
+  }
+}
+
+export async function checkKickReachability(
+  timeoutMs = 8000,
+): Promise<{ ok: boolean; status?: number }> {
+  try {
+    const response = await kickFetch(`${KICK_BASE}/api/v2/channels/xqc`, 'application/json', timeoutMs);
+    await response.text();
+    return { ok: response.ok, status: response.status };
+  } catch {
+    return { ok: false };
   }
 }
 
