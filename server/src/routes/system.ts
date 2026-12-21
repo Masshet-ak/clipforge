@@ -1,11 +1,18 @@
 import { Router } from 'express';
 import { asyncHandler } from '../lib/errors';
+import { parseWith } from '../lib/http';
+import { youtubeCookiesSchema } from '../lib/validate';
 import { cleanupExpiredClips, clipStats } from '../services/clips';
 import { activeJobCount, hasActiveJobForSource, pruneJobs } from '../services/jobs';
 import { cleanupSources, listSources } from '../services/sources';
 import { getAiStatus } from '../services/ai';
 import { getDiskStats } from '../services/storage';
 import { getSystemStatus, runDiagnostics } from '../services/system';
+import {
+  clearYoutubeCookies,
+  getYoutubeCookiesStatus,
+  saveYoutubeCookies,
+} from '../services/youtubeCookies';
 
 export const systemRouter = Router();
 
@@ -42,6 +49,30 @@ systemRouter.post(
       /* AI status is optional for diagnostics. */
     }
     res.json({ results });
+  }),
+);
+
+systemRouter.get(
+  '/system/youtube/cookies',
+  asyncHandler(async (_req, res) => {
+    res.json({ cookies: getYoutubeCookiesStatus() });
+  }),
+);
+
+systemRouter.put(
+  '/system/youtube/cookies',
+  asyncHandler(async (req, res) => {
+    const { content } = parseWith(youtubeCookiesSchema, req.body);
+    const cookies = await saveYoutubeCookies(content);
+    res.json({ cookies });
+  }),
+);
+
+systemRouter.delete(
+  '/system/youtube/cookies',
+  asyncHandler(async (_req, res) => {
+    const cookies = await clearYoutubeCookies();
+    res.json({ cookies });
   }),
 );
 

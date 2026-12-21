@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '../config';
@@ -9,6 +8,7 @@ import { log } from '../lib/logger';
 import { canonicalYouTubeUrl } from '../lib/urls';
 import type { SourceRecord } from '../types';
 import { getTools } from './system';
+import { getYoutubeCookiesFile } from './youtubeCookies';
 
 interface YouTubeFields {
   title?: string;
@@ -126,7 +126,7 @@ export function mapYtDlpError(raw: string): AppError {
       422,
       'YOUTUBE_FORBIDDEN',
       'YouTube refused the media request (HTTP 403).',
-      'This is usually temporary or IP-based. Retry the render, configure authorized cookies on the server, or upload the recording.',
+      'This is usually temporary or IP-based. Retry the render, update YouTube cookies in Settings if you have cookies for an account you are authorized to use, or upload the recording.',
     );
   }
   if (
@@ -150,7 +150,7 @@ export function mapYtDlpError(raw: string): AppError {
       422,
       'YOUTUBE_COOKIES_INVALID',
       'The configured cookies file could not be used.',
-      'Check YTDLP_COOKIES_FILE on the server. Cookies are optional and only for accounts you are authorized to use.',
+      'Update YouTube cookies in Settings → YouTube cookies (or check YTDLP_COOKIES_FILE on the server). Cookies are optional and only for accounts you are authorized to use.',
     );
   }
   if (text.includes('drm')) {
@@ -160,7 +160,7 @@ export function mapYtDlpError(raw: string): AppError {
     502,
     'YOUTUBE_MEDIA_FAILED',
     'YouTube media could not be downloaded by the server.',
-    'Retry the render, upload your own recording, or configure YTDLP_COOKIES_FILE with cookies for an account you are authorized to use.',
+    'Retry the render, upload your own recording, or update YouTube cookies in Settings if you have cookies for an account you are authorized to use.',
   );
 }
 
@@ -258,8 +258,9 @@ async function fetchFromYtDlp(id: string): Promise<YouTubeFields & { width: numb
     '--no-check-formats',
     canonicalYouTubeUrl(id),
   ];
-  if (config.ytdlpCookiesFile && fs.existsSync(config.ytdlpCookiesFile)) {
-    args.splice(command.prefixArgs.length, 0, '--cookies', config.ytdlpCookiesFile);
+  const cookiesFile = getYoutubeCookiesFile();
+  if (cookiesFile) {
+    args.splice(command.prefixArgs.length, 0, '--cookies', cookiesFile);
   }
 
   const result = await execCapture(command.cmd, args, {
@@ -503,8 +504,9 @@ export async function downloadYouTubeSegment(
 
   const command = tools.ytdlp.command;
   const args = [...command.prefixArgs];
-  if (config.ytdlpCookiesFile && fs.existsSync(config.ytdlpCookiesFile)) {
-    args.push('--cookies', config.ytdlpCookiesFile);
+  const cookiesFile = getYoutubeCookiesFile();
+  if (cookiesFile) {
+    args.push('--cookies', cookiesFile);
   }
   if (path.isAbsolute(config.ffmpegPath) || /[\\/]/.test(config.ffmpegPath)) {
     args.push('--ffmpeg-location', config.ffmpegPath);

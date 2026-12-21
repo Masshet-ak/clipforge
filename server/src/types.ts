@@ -157,6 +157,16 @@ export interface KickChannelInfo {
   channelUrl: string;
 }
 
+export type YoutubeCookiesSource = 'saved' | 'env';
+
+export interface YoutubeCookiesStatus {
+  configured: boolean;
+  source: YoutubeCookiesSource | null;
+  /** True when cookies are stored in app storage and can be cleared from the UI. */
+  managed: boolean;
+  updatedAt?: string;
+}
+
 export interface SystemStatus {
   ok: boolean;
   version: string;
@@ -166,7 +176,14 @@ export interface SystemStatus {
   ffprobe: { available: boolean; version?: string };
   ytdlp: { available: boolean; version?: string; label?: string };
   libass: boolean;
-  youtube: { apiConfigured: boolean; mediaMode: 'auto' | 'off'; cookiesConfigured: boolean };
+  youtube: {
+    apiConfigured: boolean;
+    mediaMode: 'auto' | 'off';
+    cookiesConfigured: boolean;
+    cookiesSource: YoutubeCookiesSource | null;
+    cookiesManaged: boolean;
+    cookiesUpdatedAt?: string;
+  };
   kick: { enabled: boolean };
   limits: {
     maxUploadMb: number;

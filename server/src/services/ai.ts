@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,6 +26,7 @@ import { getSourceMedia, requireSource } from './sources';
 import { resolveInside, storagePaths } from './storage';
 import { getTools } from './system';
 import { downloadYouTubeSegment, mapYtDlpError } from './youtube';
+import { getYoutubeCookiesFile } from './youtubeCookies';
 
 const MAX_SUGGESTIONS = 6;
 const DEFAULT_SUGGESTIONS = 5;
@@ -944,8 +944,9 @@ async function runYouTubeCaptionPass(
 ): Promise<{ cues: SrtCue[]; language: string } | null> {
   const command = ytDlpCommand();
   const args = [...command.prefixArgs];
-  if (config.ytdlpCookiesFile && fs.existsSync(config.ytdlpCookiesFile)) {
-    args.push('--cookies', config.ytdlpCookiesFile);
+  const cookiesFile = getYoutubeCookiesFile();
+  if (cookiesFile) {
+    args.push('--cookies', cookiesFile);
   }
   args.push(
     '--skip-download',

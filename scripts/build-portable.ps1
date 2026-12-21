@@ -337,6 +337,15 @@ work). See .env.example inside this folder for all variables.
 
 Keep .env private. Never upload it to GitHub or share it.
 
+YouTube cookies (optional)
+--------------------------
+If YouTube temporarily refuses downloads or captions for your signed-in
+session, open Settings -> YouTube cookies in the app. Upload or paste a
+Netscape cookies.txt exported from an account you are authorized to use
+and click Update YouTube cookies. Cookies are stored only on the server
+in storage\ and apply to new requests immediately, with no .env edit or
+restart. Never share cookies or use them to bypass access controls.
+
 What is inside
 --------------
   ClipForge.exe     Desktop launcher (tray icon + Chrome/Edge app window)

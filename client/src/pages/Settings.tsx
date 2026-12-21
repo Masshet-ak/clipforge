@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
   Captions,
   CheckCircle2,
+  Cookie,
   Cpu,
   HardDrive,
   Info,
@@ -14,12 +15,13 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Upload,
   Wrench,
   XCircle,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { cn } from '../lib/cn';
-import { formatBytes, formatDuration, formatUptime } from '../lib/format';
+import { formatBytes, formatDuration, formatUptime, relativeTime } from '../lib/format';
 import type { AiStatus, Aspect, CaptionPosition, DiagnosticResult, Quality } from '../lib/types';
 import {
   Button,
@@ -43,7 +45,7 @@ const ENV_NOTES: Array<{ name: string; description: string; fallback: string }> 
   { name: 'MAX_CONCURRENT_JOBS', description: 'How many FFmpeg renders can run at the same time.', fallback: '2' },
   { name: 'SOURCE_TTL_HOURS', description: 'Age after which unused cached sources are cleaned up.', fallback: '72' },
   { name: 'YOUTUBE_API_KEY', description: 'Optional official YouTube Data API key for reliable metadata.', fallback: 'not set' },
-  { name: 'YTDLP_COOKIES_FILE', description: 'Optional path to a cookies file you are authorized to use (server-side only).', fallback: 'not set' },
+  { name: 'YTDLP_COOKIES_FILE', description: 'Optional fallback cookies.txt path on the server. Cookies updated from Settings → YouTube cookies are stored in app storage and take priority.', fallback: 'not set' },
   { name: 'YOUTUBE_MEDIA_MODE', description: '“auto” allows server-side yt-dlp segment downloads; “off” disables them.', fallback: 'auto' },
   { name: 'ALLOW_DIRECT_URL', description: 'Allow importing direct MP4 / HLS links.', fallback: 'true' },
   { name: 'ALLOW_PRIVATE_MEDIA_URLS', description: 'Allow direct URLs that resolve to private or loopback addresses.', fallback: 'false' },
@@ -64,8 +66,11 @@ const ENV_NOTES: Array<{ name: string; description: string; fallback: string }> 
   { name: 'WHISPER_MODEL_PATH', description: 'Built-in Whisper .bin model path. The portable launcher sets this automatically.', fallback: 'auto' },
 ];
 
+const MAX_COOKIE_FILE_BYTES = 512 * 1024;
+
 export default function SettingsPage() {
   const library = useLibrary();
+  const location = useLocation();
   const { status, statusError, prefs, updatePrefs, resetPrefs, refreshStatus, refreshAll, refreshSources, refreshStats } = library;
   const { toast, errorToast } = useToast();
 
@@ -79,6 +84,12 @@ export default function SettingsPage() {
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
   const [aiStatusError, setAiStatusError] = useState<string | null>(null);
   const [aiRefreshing, setAiRefreshing] = useState(false);
+  const [cookieText, setCookieText] = useState('');
+  const [cookieFile, setCookieFile] = useState<{ name: string; content: string } | null>(null);
+  const [savingCookies, setSavingCookies] = useState(false);
+  const [clearingCookies, setClearingCookies] = useState(false);
+  const [clearCookiesOpen, setClearCookiesOpen] = useState(false);
+  const cookieFileRef = useRef<HTMLInputElement>(null);
 
   const loadAiStatus = useCallback(async () => {
     try {
@@ -93,6 +104,14 @@ export default function SettingsPage() {
   useEffect(() => {
     void loadAiStatus();
   }, [loadAiStatus]);
+
+  useEffect(() => {
+    if (location.hash !== '#youtube-cookies') return;
+    const timer = window.setTimeout(() => {
+      document.getElementById('youtube-cookies')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [location.hash]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -128,6 +147,91 @@ export default function SettingsPage() {
       errorToast(error, 'Diagnostics could not run');
     } finally {
       setDiagnosing(false);
+    }
+  };
+
+  const handleCookieFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    if (file.size > MAX_COOKIE_FILE_BYTES) {
+      toast({
+        variant: 'error',
+        title: 'That cookies file is too large',
+        description: 'Use a Netscape cookies.txt file under 512 KB.',
+      });
+      return;
+    }
+    try {
+      const content = await file.text();
+      if (!content.trim()) {
+        toast({ variant: 'error', title: 'That cookies file is empty' });
+        return;
+      }
+      setCookieFile({ name: file.name, content });
+      setCookieText('');
+      toast({
+        variant: 'info',
+        title: 'Cookies file loaded',
+        description: `${file.name} (${formatBytes(file.size)}) — click “Update YouTube cookies” to save it on the server.`,
+      });
+    } catch {
+      toast({ variant: 'error', title: 'The cookies file could not be read' });
+    }
+  };
+
+  const handleSaveCookies = async () => {
+    const content = cookieFile?.content ?? cookieText;
+    if (!content.trim()) {
+      toast({ variant: 'error', title: 'Paste or upload a cookies.txt file first' });
+      return;
+    }
+    if (new Blob([content]).size > MAX_COOKIE_FILE_BYTES) {
+      toast({
+        variant: 'error',
+        title: 'That cookies file is too large',
+        description: 'Use a Netscape cookies.txt file under 512 KB.',
+      });
+      return;
+    }
+    setSavingCookies(true);
+    try {
+      await api.updateYoutubeCookies(content);
+      setCookieText('');
+      setCookieFile(null);
+      if (cookieFileRef.current) cookieFileRef.current.value = '';
+      toast({
+        variant: 'success',
+        title: 'YouTube cookies updated',
+        description:
+          'New YouTube requests will use the saved cookies right away. Update them here again whenever they stop working.',
+      });
+      await refreshStatus();
+    } catch (error) {
+      errorToast(error, 'YouTube cookies could not be updated');
+    } finally {
+      setSavingCookies(false);
+    }
+  };
+
+  const handleClearCookies = async () => {
+    setClearingCookies(true);
+    try {
+      const { cookies } = await api.clearYoutubeCookies();
+      setClearCookiesOpen(false);
+      toast({
+        variant: 'success',
+        title: 'Saved YouTube cookies cleared',
+        description: cookies.configured
+          ? 'ClipForge will fall back to the cookies file configured in .env (YTDLP_COOKIES_FILE).'
+          : 'YouTube requests will run without cookies until you add new ones.',
+      });
+      await refreshStatus();
+    } catch (error) {
+      errorToast(error, 'Saved YouTube cookies could not be cleared');
+    } finally {
+      setClearingCookies(false);
     }
   };
 
@@ -328,8 +432,12 @@ export default function SettingsPage() {
                     ok: true,
                   },
                   {
-                    label: 'YouTube cookies file',
-                    value: status.youtube.cookiesConfigured ? 'Configured on server' : 'Not set',
+                    label: 'YouTube cookies',
+                    value: status.youtube.cookiesConfigured
+                      ? status.youtube.cookiesSource === 'saved'
+                        ? 'Saved in ClipForge — update below'
+                        : 'From YTDLP_COOKIES_FILE (.env)'
+                      : 'Not set — optional',
                     ok: true,
                   },
                   { label: 'Kick support', value: status.kick.enabled ? 'Enabled' : 'Disabled (KICK_ENABLED=false)', ok: status.kick.enabled },
@@ -361,6 +469,158 @@ export default function SettingsPage() {
                 direct YouTube clipping. A <span className="font-mono text-ink-300">YOUTUBE_API_KEY</span> improves
                 metadata (title, thumbnail, duration) only; it does not unlock media downloads. The exact yt-dlp error
                 is shown in the editor.
+              </p>
+            </div>
+          </section>
+
+          {/* YouTube cookies */}
+          <section id="youtube-cookies" className="panel scroll-mt-24 p-5 sm:p-6" aria-label="YouTube cookies">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-white">
+                  <Cookie className="h-4 w-4 text-amber-300" />
+                  YouTube cookies
+                </h2>
+                <p className="mt-1 text-sm leading-relaxed text-ink-400">
+                  When YouTube downloads or captions stop working, update the server cookies here instead of editing{' '}
+                  <span className="font-mono text-xs text-ink-300">.env</span> or restarting. Upload or paste a Netscape{' '}
+                  <span className="font-mono text-xs text-ink-300">cookies.txt</span> exported from an account you are
+                  authorized to use. Cookies stay on the server and are never sent back to this page.
+                </p>
+              </div>
+              {status ? (
+                <span
+                  className={cn(
+                    'inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider',
+                    status.youtube.cookiesConfigured
+                      ? 'bg-emerald-500/15 text-emerald-200'
+                      : 'bg-white/[0.06] text-ink-300',
+                  )}
+                >
+                  {status.youtube.cookiesConfigured ? 'Configured' : 'Not set'}
+                </span>
+              ) : null}
+            </div>
+
+            {status ? (
+              <div
+                className={cn(
+                  'mt-4 rounded-xl border px-3.5 py-3',
+                  status.youtube.cookiesConfigured
+                    ? 'border-emerald-400/15 bg-emerald-500/[0.05]'
+                    : 'border-white/[0.07] bg-white/[0.025]',
+                )}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex items-center gap-2 text-sm font-medium text-ink-100">
+                    {status.youtube.cookiesConfigured
+                      ? status.youtube.cookiesSource === 'saved'
+                        ? 'Saved in ClipForge (server storage)'
+                        : 'Loaded from YTDLP_COOKIES_FILE (.env)'
+                      : 'No YouTube cookies configured'}
+                  </span>
+                  {status.youtube.cookiesUpdatedAt ? (
+                    <span className="font-mono text-[11px] text-ink-400">
+                      updated {relativeTime(status.youtube.cookiesUpdatedAt)}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-ink-400">
+                  {status.youtube.cookiesSource === 'saved'
+                    ? 'App-saved cookies take priority over YTDLP_COOKIES_FILE and apply to new requests immediately.'
+                    : status.youtube.cookiesSource === 'env'
+                      ? 'To replace these from the app, update them below — app-saved cookies take priority without editing .env.'
+                      : 'Cookies are optional. Only use cookies for an account you are authorized to access; ClipForge never bypasses bot checks, DRM, paywalls or memberships.'}
+                </p>
+              </div>
+            ) : (
+              <div className="mt-4 flex items-center gap-2 text-xs text-ink-400">
+                <Spinner className="h-4 w-4" /> Checking cookie status…
+              </div>
+            )}
+
+            <div className="mt-4 space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={cookieFileRef}
+                  type="file"
+                  accept=".txt,text/plain"
+                  className="hidden"
+                  onChange={(event) => void handleCookieFile(event)}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => cookieFileRef.current?.click()}
+                  disabled={savingCookies || clearingCookies}
+                  icon={<Upload className="h-3.5 w-3.5" />}
+                >
+                  Upload cookies.txt
+                </Button>
+                {cookieFile ? (
+                  <span className="flex items-center gap-1.5 text-xs text-ink-400">
+                    <span className="max-w-[240px] truncate font-mono text-ink-300">{cookieFile.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCookieFile(null);
+                        if (cookieFileRef.current) cookieFileRef.current.value = '';
+                      }}
+                      className="text-ink-400 transition hover:text-rose-300"
+                      aria-label="Discard loaded cookies file"
+                    >
+                      <XCircle className="h-3.5 w-3.5" />
+                    </button>
+                  </span>
+                ) : null}
+              </div>
+
+              <label className="block">
+                <span className="mb-1.5 block text-[13px] font-medium text-ink-200">Or paste cookies.txt contents</span>
+                <textarea
+                  value={cookieText}
+                  onChange={(event) => {
+                    setCookieText(event.target.value);
+                    if (cookieFile && event.target.value) setCookieFile(null);
+                  }}
+                  rows={5}
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder={'# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t…\tNAME\tVALUE'}
+                  aria-label="YouTube cookies.txt contents"
+                  className="input w-full resize-y font-mono text-xs leading-relaxed"
+                  disabled={savingCookies}
+                />
+              </label>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="primary"
+                  onClick={() => void handleSaveCookies()}
+                  loading={savingCookies}
+                  disabled={(!cookieFile && !cookieText.trim()) || clearingCookies}
+                  icon={<Cookie className="h-4 w-4" />}
+                >
+                  {savingCookies ? 'Updating cookies…' : 'Update YouTube cookies'}
+                </Button>
+                {status?.youtube.cookiesManaged ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => setClearCookiesOpen(true)}
+                    disabled={savingCookies || clearingCookies}
+                    icon={<Trash2 className="h-4 w-4" />}
+                  >
+                    Clear saved cookies
+                  </Button>
+                ) : null}
+              </div>
+              <p className="text-[11px] leading-relaxed text-ink-500">
+                Netscape format only (tab-separated cookie lines, up to 512 KB). Saving replaces the previous app
+                cookies right away without a restart. If downloads or captions fail again later, come back here and
+                upload a fresh export.
               </p>
             </div>
           </section>
@@ -758,6 +1018,16 @@ export default function SettingsPage() {
         busy={clearingSources}
         onConfirm={() => void handleClearSources()}
         onCancel={() => setClearSourcesOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={clearCookiesOpen}
+        title="Clear saved YouTube cookies?"
+        description="This deletes the cookies stored by ClipForge. Future YouTube requests will run without them, or fall back to YTDLP_COOKIES_FILE from .env if it is configured. You can upload new cookies here at any time."
+        confirmLabel="Clear saved cookies"
+        busy={clearingCookies}
+        onConfirm={() => void handleClearCookies()}
+        onCancel={() => setClearCookiesOpen(false)}
       />
     </div>
   );

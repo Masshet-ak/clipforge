@@ -12,6 +12,7 @@ import type {
   ResolveResponse,
   StatsResponse,
   SystemStatus,
+  YoutubeCookiesStatus,
 } from './types';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/+$/, '');
@@ -191,6 +192,14 @@ export const api = {
   // System
   getStatus: () => request<{ status: SystemStatus }>('/system/status'),
   runDiagnostics: () => request<{ results: DiagnosticResult[] }>('/system/diagnostics', { body: {} }),
+  getYoutubeCookies: () => request<{ cookies: YoutubeCookiesStatus }>('/system/youtube/cookies'),
+  updateYoutubeCookies: (content: string) =>
+    request<{ cookies: YoutubeCookiesStatus }>('/system/youtube/cookies', {
+      method: 'PUT',
+      body: { content },
+    }),
+  clearYoutubeCookies: () =>
+    request<{ cookies: YoutubeCookiesStatus }>('/system/youtube/cookies', { method: 'DELETE' }),
   getStats: () => request<StatsResponse>('/stats'),
   cleanup: () => request<{ sourcesRemoved: number; clipsRemoved: number }>('/system/cleanup', { body: {} }),
 };

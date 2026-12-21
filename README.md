@@ -167,7 +167,7 @@ All configuration is server-side. Copy `.env.example` to `.env`; browser code ne
 | `YTDLP_PATH` | auto-detect | Binary or command override for yt-dlp. |
 | `YOUTUBE_API_KEY` | – | Optional official YouTube Data API v3 key for reliable metadata. |
 | `YOUTUBE_MEDIA_MODE` | `auto` | `auto` lets yt-dlp download authorized segments; `off` disables server-side YouTube media extraction (metadata + upload flow still work). |
-| `YTDLP_COOKIES_FILE` | – | Optional **server-side** path to a cookies file you are authorized to use. Not a workaround for bot checks or access controls; never commit it. |
+| `YTDLP_COOKIES_FILE` | – | Optional fallback **server-side** path to a cookies file you are authorized to use. You can also upload or paste Netscape cookies in **Settings → YouTube cookies**; app-saved cookies live in `STORAGE_DIR`, take priority over this path and apply immediately without a restart. Never commit cookies. Not a workaround for bot checks or access controls. |
 | `ALLOW_DIRECT_URL` | `true` | Allow direct MP4/HLS URL imports. |
 | `ALLOW_PRIVATE_MEDIA_URLS` | `false` | Keep `false` on public deployments to block SSRF to private networks. |
 | `AI_PROVIDER` | `auto` | AI text provider: `auto` uses `AI_BASE_URL`/`AI_API_KEY` if set, otherwise a bundled local model, otherwise local Ollama; `local`, `ollama`, `openai` or `off`. |
@@ -206,7 +206,7 @@ In a source checkout or server deployment (for example Render) these helpers are
 
 1. **Built-in Whisper (portable default)** — the bundled `whisper-cli.exe` + `ggml-base.bin` transcribe the extracted clip audio locally. Long Whisper segments are split into shorter readable caption cues with proportional timing. In a source checkout or server deployment, point `WHISPER_CLI_PATH` / `WHISPER_MODEL_PATH` at your own copies to use local Whisper there; `AI_TRANSCRIBE_BASE_URL` takes precedence everywhere, and in the portable app replace the files in `bin\whisper\` / `models\` to customize the bundled engine.
 2. **SRT in the editor** — when Subtitles (.srt) is active with valid cues, highlight analysis uses those cues (treated as relative to the clip start).
-3. **YouTube captions** — for YouTube sources, yt-dlp fetches manual captions first, then auto-generated captions in `AI_CAPTION_LANG`. It respects `YTDLP_COOKIES_FILE` and still surfaces bot-check, private, age and membership errors instead of bypassing them.
+3. **YouTube captions** — for YouTube sources, yt-dlp fetches manual captions first, then auto-generated captions in `AI_CAPTION_LANG`. It uses app-saved cookies from Settings → YouTube cookies first, then `YTDLP_COOKIES_FILE`, and still surfaces bot-check, private, age and membership errors instead of bypassing them.
 4. **Whisper-compatible transcription** — for uploads, Kick recordings, direct URLs, or YouTube videos without captions. Set `AI_TRANSCRIBE_BASE_URL` (for example `https://api.openai.com/v1` or a local faster-whisper/Whisper server), `AI_TRANSCRIBE_API_KEY`, and optionally `AI_TRANSCRIBE_MODEL` (default `whisper-1`). ClipForge extracts the selected range as 16 kHz mono audio with FFmpeg and sends `POST {base}/audio/transcriptions`. `verbose_json` is requested first with an automatic `srt` retry. For the official OpenAI endpoint, `AI_API_KEY` is reused when no transcription key is set, and with only `AI_TRANSCRIBE_API_KEY` set (no base URL) requests target `https://api.openai.com/v1`. An explicit `AI_TRANSCRIBE_BASE_URL` takes precedence over built-in Whisper.
 
 ### Text model (highlight ranking)

@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
+  Cookie,
   Download,
   ExternalLink,
   FileText,
@@ -968,6 +969,12 @@ function EditorSession({ source }: { source: PublicSource }) {
                 <Upload className="h-3.5 w-3.5" />
                 Upload your own recording instead
               </Link>
+              {source.warnings.some((warning) => /cookie/i.test(warning)) ? (
+                <Link to="/settings#youtube-cookies" className="btn btn-secondary btn-sm">
+                  <Cookie className="h-3.5 w-3.5" />
+                  Update YouTube cookies
+                </Link>
+              ) : null}
               <Link to="/settings" className="btn btn-ghost btn-sm">
                 Check server setup
               </Link>
@@ -1826,6 +1833,14 @@ function EditorSession({ source }: { source: PublicSource }) {
                       {job.errorCode ? (
                         <span className="mt-1 block font-mono text-[10px] uppercase tracking-wider opacity-70">
                           {job.errorCode}
+                        </span>
+                      ) : null}
+                      {['YOUTUBE_COOKIES_INVALID', 'YOUTUBE_FORBIDDEN', 'YOUTUBE_MEDIA_FAILED'].includes(job.errorCode ?? '') ? (
+                        <span className="mt-3 block">
+                          <Link to="/settings#youtube-cookies" className="btn btn-secondary btn-sm">
+                            <Cookie className="h-3.5 w-3.5" />
+                            Update YouTube cookies
+                          </Link>
                         </span>
                       ) : null}
                     </Callout>

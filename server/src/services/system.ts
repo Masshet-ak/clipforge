@@ -5,6 +5,7 @@ import { execCapture } from '../lib/exec';
 import { log } from '../lib/logger';
 import type { SystemStatus } from '../types';
 import { getDiskStats, storagePaths } from './storage';
+import { getYoutubeCookiesStatus } from './youtubeCookies';
 
 export interface ToolInfo {
   available: boolean;
@@ -120,6 +121,7 @@ export async function isStorageWritable(): Promise<boolean> {
 export async function getSystemStatus(): Promise<SystemStatus> {
   const disk = await getDiskStats();
   const writable = await isStorageWritable();
+  const cookies = getYoutubeCookiesStatus();
   return {
     ok: state.ffmpeg.available && state.ffprobe.available,
     version: config.version,
@@ -136,7 +138,10 @@ export async function getSystemStatus(): Promise<SystemStatus> {
     youtube: {
       apiConfigured: Boolean(config.youtubeApiKey),
       mediaMode: config.youtubeMediaMode,
-      cookiesConfigured: Boolean(config.ytdlpCookiesFile),
+      cookiesConfigured: cookies.configured,
+      cookiesSource: cookies.source,
+      cookiesManaged: cookies.managed,
+      cookiesUpdatedAt: cookies.updatedAt,
     },
     kick: { enabled: true },
     limits: {

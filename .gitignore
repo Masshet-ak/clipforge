@@ -17,6 +17,7 @@ server/dist/
 *.key
 cookies.txt
 cookies*.txt
+youtube-cookies.txt
 
 # Runtime data (uploads, rendered clips, JSON stores)
 storage/

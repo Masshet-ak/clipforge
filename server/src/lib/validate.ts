@@ -1,5 +1,12 @@
 import { z } from 'zod';
 
+export const youtubeCookiesSchema = z.object({
+  content: z
+    .string()
+    .min(1, 'Paste or upload a cookies.txt file first.')
+    .max(700_000, 'The cookies file is too large (maximum 512 KB).'),
+});
+
 export const resolveSchema = z.object({
   url: z.string().trim().min(5, 'Paste a video URL.').max(2048),
 });

@@ -116,6 +116,7 @@ export function createApp() {
   app.post('/api/clips', rateLimit('render', 30, 60_000));
   app.use('/api/ai', rateLimit('ai', 30, 60_000));
   app.post('/api/system/diagnostics', rateLimit('diagnostics', 6, 60_000));
+  app.use('/api/system/youtube/cookies', rateLimit('youtube-cookies', 30, 10 * 60_000));
 
   app.use('/api/sources', sourcesRouter);
   app.use('/api/ai', aiRouter);
@@ -184,8 +185,16 @@ export function createApp() {
 
     const maybeType = (error as { type?: string })?.type;
     if (maybeType === 'entity.too.large') {
+      const isCookies = req.path.includes('/system/youtube/cookies');
       res.status(413).json(
-        errorBody(new AppError(413, 'PAYLOAD_TOO_LARGE', 'The request body is too large.', 'Subtitle files are limited to 256 KB.')),
+        errorBody(
+          new AppError(
+            413,
+            'PAYLOAD_TOO_LARGE',
+            'The request body is too large.',
+            isCookies ? 'Cookie files are limited to 512 KB.' : 'Subtitle files are limited to 256 KB.',
+          ),
+        ),
       );
       return;
     }

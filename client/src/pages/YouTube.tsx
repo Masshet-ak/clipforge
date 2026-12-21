@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   Clapperboard,
+  Cookie,
   Info,
   Link2,
   Loader2,
@@ -200,6 +201,12 @@ export default function YouTubePage() {
                       <Upload className="h-3.5 w-3.5" />
                       Upload a recording instead
                     </Link>
+                    {['YOUTUBE_COOKIES_INVALID', 'YOUTUBE_FORBIDDEN', 'YOUTUBE_MEDIA_FAILED'].includes(error.code) ? (
+                      <Link to="/settings#youtube-cookies" className="btn btn-secondary btn-sm">
+                        <Cookie className="h-3.5 w-3.5" />
+                        Update YouTube cookies
+                      </Link>
+                    ) : null}
                     <Link to="/settings" className="btn btn-ghost btn-sm">
                       Server setup & diagnostics
                     </Link>
