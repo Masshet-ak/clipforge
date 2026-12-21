@@ -68,6 +68,15 @@ interface YtDlpInfo {
 
 const YTDLP_OK_AVAILABILITY = new Set(['public', 'unlisted', 'needs_auth', 'self_only', 'subscriber_only', 'premium_only', 'private']);
 
+// yt-dlp needs a JavaScript runtime to solve YouTube's JS challenges. Without
+// one, authenticated requests can return storyboards only ("Requested format
+// is not available") even when formats are actually present. The server always
+// runs on Node, so point yt-dlp at the exact Node binary running ClipForge
+// (bundled runtime\node.exe in the portable app, system Node in a checkout).
+export function ytDlpRuntimeArgs(): string[] {
+  return ['--js-runtimes', `node:${process.execPath}`];
+}
+
 export function mapYtDlpError(raw: string): AppError {
   const text = raw.toLowerCase();
   if (text.includes('sign in to confirm') || text.includes('not a bot') || text.includes('confirm you')) {
@@ -251,6 +260,7 @@ async function fetchFromYtDlp(id: string): Promise<YouTubeFields & { width: numb
   const command = tools.ytdlp.command;
   const args = [
     ...command.prefixArgs,
+    ...ytDlpRuntimeArgs(),
     '-J',
     '--no-playlist',
     '--no-warnings',
@@ -260,7 +270,7 @@ async function fetchFromYtDlp(id: string): Promise<YouTubeFields & { width: numb
   ];
   const cookiesFile = getYoutubeCookiesFile();
   if (cookiesFile) {
-    args.splice(command.prefixArgs.length, 0, '--cookies', cookiesFile);
+    args.push('--cookies', cookiesFile);
   }
 
   const result = await execCapture(command.cmd, args, {
@@ -503,7 +513,7 @@ export async function downloadYouTubeSegment(
   }
 
   const command = tools.ytdlp.command;
-  const args = [...command.prefixArgs];
+  const args = [...command.prefixArgs, ...ytDlpRuntimeArgs()];
   const cookiesFile = getYoutubeCookiesFile();
   if (cookiesFile) {
     args.push('--cookies', cookiesFile);

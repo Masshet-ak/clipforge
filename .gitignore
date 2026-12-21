@@ -55,3 +55,8 @@ desktop.ini
 # Windows desktop launcher build output
 /ClipForge.exe
 /dist-portable/
+
+# Local runtime assets copied from the portable build for desktop/root runs
+/bin/
+/models/
+/runtime/

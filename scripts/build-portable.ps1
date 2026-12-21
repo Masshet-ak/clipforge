@@ -337,6 +337,13 @@ work). See .env.example inside this folder for all variables.
 
 Keep .env private. Never upload it to GitHub or share it.
 
+YouTube captions and built-in AI
+--------------------------------
+If YouTube temporarily refuses captions or rate-limits them, ClipForge
+automatically falls back to audio transcription using the bundled Whisper
+model. If the built-in AI files are missing, re-extract the complete
+portable folder (bin\ and models\ must stay next to ClipForge.exe).
+
 YouTube cookies (optional)
 --------------------------
 If YouTube temporarily refuses downloads or captions for your signed-in

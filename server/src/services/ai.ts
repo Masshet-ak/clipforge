@@ -25,7 +25,7 @@ import {
 import { getSourceMedia, requireSource } from './sources';
 import { resolveInside, storagePaths } from './storage';
 import { getTools } from './system';
-import { downloadYouTubeSegment, mapYtDlpError } from './youtube';
+import { downloadYouTubeSegment, mapYtDlpError, ytDlpRuntimeArgs } from './youtube';
 import { getYoutubeCookiesFile } from './youtubeCookies';
 
 const MAX_SUGGESTIONS = 6;
@@ -943,13 +943,14 @@ async function runYouTubeCaptionPass(
   dir: string,
 ): Promise<{ cues: SrtCue[]; language: string } | null> {
   const command = ytDlpCommand();
-  const args = [...command.prefixArgs];
+  const args = [...command.prefixArgs, ...ytDlpRuntimeArgs()];
   const cookiesFile = getYoutubeCookiesFile();
   if (cookiesFile) {
     args.push('--cookies', cookiesFile);
   }
   args.push(
     '--skip-download',
+    '--ignore-no-formats-error',
     '--no-playlist',
     '--no-warnings',
     '--no-check-formats',
@@ -1030,6 +1031,15 @@ async function readCaptionFile(
     }
   }
   return null;
+}
+
+function isCaptionFallbackError(error: unknown): error is AppError {
+  return (
+    error instanceof AppError &&
+    (error.code === 'YOUTUBE_RATE_LIMITED' ||
+      error.code === 'YOUTUBE_FORMAT_UNAVAILABLE' ||
+      error.code === 'YOUTUBE_MEDIA_FAILED')
+  );
 }
 
 async function fetchYouTubeCaptions(
@@ -1801,7 +1811,8 @@ export async function suggestHighlights(input: HighlightRequest): Promise<AiHigh
   let absoluteCues: SrtCue[] = [];
   let transcriptKind: 'srt' | 'youtube' | 'transcription' | null = null;
   let youtubeMessage = '';
-  let captionRateLimited: AppError | null = null;
+  let captionError: AppError | null = null;
+  let captionRateLimited = false;
 
   if (srtCues.length) {
     absoluteCues = clampCuesToRange(
@@ -1826,9 +1837,12 @@ export async function suggestHighlights(input: HighlightRequest): Promise<AiHigh
         youtubeMessage = `No YouTube captions were found in ${language} for this video.`;
       }
     } catch (error) {
-      if (error instanceof AppError && error.code === 'YOUTUBE_RATE_LIMITED') {
-        captionRateLimited = error;
-        log.warn('YouTube caption download was rate-limited; falling back to audio transcription.');
+      if (isCaptionFallbackError(error)) {
+        captionError = error;
+        captionRateLimited = error.code === 'YOUTUBE_RATE_LIMITED';
+        log.warn(
+          `YouTube caption download failed (${error.code}); falling back to audio transcription.`,
+        );
       } else {
         throw error;
       }
@@ -1839,7 +1853,7 @@ export async function suggestHighlights(input: HighlightRequest): Promise<AiHigh
     const textProbe = await resolveTextProvider();
     const transcription = resolveTranscription(textProbe.provider);
     if (!transcription.provider) {
-      if (captionRateLimited) throw captionRateLimited;
+      if (captionError) throw captionError;
       if (source.platform === 'youtube') {
         throw new AppError(
           409,
@@ -1918,6 +1932,10 @@ export async function suggestHighlights(input: HighlightRequest): Promise<AiHigh
   if (captionRateLimited) {
     noteParts.push(
       'YouTube captions were rate-limited (HTTP 429), so the transcript was generated from the audio instead.',
+    );
+  } else if (captionError) {
+    noteParts.push(
+      'YouTube captions could not be fetched, so the transcript was generated from the audio instead.',
     );
   }
   if (range.truncated) {
@@ -2036,20 +2054,30 @@ export async function generateSubtitles(input: SubtitleRequest): Promise<AiSubti
   let cueSource: 'youtube' | 'transcription' | null = null;
   let usedLanguage = language;
   let youtubeProblem = '';
+  let captionError: AppError | null = null;
 
   if (source.platform === 'youtube' && source.youtubeId) {
-    const captions = await fetchYouTubeCaptions(source.youtubeId, language);
-    if (captions && captions.cues.length) {
-      const clipped = clampCuesToRange(captions.cues, range.start, range.end, true);
-      if (clipped.length) {
-        cues = clipped;
-        cueSource = 'youtube';
-        usedLanguage = captions.language || language;
+    try {
+      const captions = await fetchYouTubeCaptions(source.youtubeId, language);
+      if (captions && captions.cues.length) {
+        const clipped = clampCuesToRange(captions.cues, range.start, range.end, true);
+        if (clipped.length) {
+          cues = clipped;
+          cueSource = 'youtube';
+          usedLanguage = captions.language || language;
+        } else {
+          youtubeProblem = 'No YouTube captions were found inside the selected range.';
+        }
       } else {
-        youtubeProblem = 'No YouTube captions were found inside the selected range.';
+        youtubeProblem = `No YouTube captions were found in ${language} for this video.`;
       }
-    } else {
-      youtubeProblem = `No YouTube captions were found in ${language} for this video.`;
+    } catch (error) {
+      if (!isCaptionFallbackError(error)) throw error;
+      captionError = error;
+      youtubeProblem = error.message;
+      log.warn(
+        `YouTube caption download failed (${error.code}); falling back to audio transcription for subtitles.`,
+      );
     }
   }
 
@@ -2057,6 +2085,7 @@ export async function generateSubtitles(input: SubtitleRequest): Promise<AiSubti
     const textProbe = await resolveTextProvider();
     const transcription = resolveTranscription(textProbe.provider);
     if (!transcription.provider) {
+      if (captionError) throw captionError;
       if (source.platform === 'youtube') {
         throw new AppError(
           409,
