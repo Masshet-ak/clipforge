@@ -996,7 +996,16 @@ async function runYouTubeCaptionPass(
     log.warn(
       `yt-dlp captions (${auto ? 'auto' : 'manual'}) failed (${result.code}): ${result.stderr.slice(-1200)}`,
     );
-    throw mapYtDlpError(detail);
+    const mapped = mapYtDlpError(detail);
+    if (mapped.code === 'YOUTUBE_RATE_LIMITED') {
+      throw new AppError(
+        429,
+        'YOUTUBE_RATE_LIMITED',
+        'YouTube rate-limited caption downloads (HTTP 429 Too Many Requests).',
+        'Wait a few minutes and try again, or upload an .srt subtitle file in the editor.',
+      );
+    }
+    throw mapped;
   }
   return parsed;
 }
@@ -1039,6 +1048,7 @@ async function fetchYouTubeCaptions(
       if (
         code === 'YOUTUBE_BOT_CHECK' ||
         code === 'YOUTUBE_CAPTIONS_TIMEOUT' ||
+        code === 'YOUTUBE_RATE_LIMITED' ||
         code === 'YTDLP_MISSING' ||
         code === 'YOUTUBE_MEDIA_DISABLED'
       ) {
@@ -1790,6 +1800,7 @@ export async function suggestHighlights(input: HighlightRequest): Promise<AiHigh
   let absoluteCues: SrtCue[] = [];
   let transcriptKind: 'srt' | 'youtube' | 'transcription' | null = null;
   let youtubeMessage = '';
+  let captionRateLimited: AppError | null = null;
 
   if (srtCues.length) {
     absoluteCues = clampCuesToRange(
@@ -1804,13 +1815,22 @@ export async function suggestHighlights(input: HighlightRequest): Promise<AiHigh
     );
     transcriptKind = 'srt';
   } else if (source.platform === 'youtube' && source.youtubeId) {
-    const captions = await fetchYouTubeCaptions(source.youtubeId, language);
-    if (captions && captions.cues.length) {
-      absoluteCues = clampCuesToRange(captions.cues, range.start, range.end, false);
-      if (absoluteCues.length) transcriptKind = 'youtube';
-      else youtubeMessage = 'No YouTube captions were found inside the selected range.';
-    } else {
-      youtubeMessage = `No YouTube captions were found in ${language} for this video.`;
+    try {
+      const captions = await fetchYouTubeCaptions(source.youtubeId, language);
+      if (captions && captions.cues.length) {
+        absoluteCues = clampCuesToRange(captions.cues, range.start, range.end, false);
+        if (absoluteCues.length) transcriptKind = 'youtube';
+        else youtubeMessage = 'No YouTube captions were found inside the selected range.';
+      } else {
+        youtubeMessage = `No YouTube captions were found in ${language} for this video.`;
+      }
+    } catch (error) {
+      if (error instanceof AppError && error.code === 'YOUTUBE_RATE_LIMITED') {
+        captionRateLimited = error;
+        log.warn('YouTube caption download was rate-limited; falling back to audio transcription.');
+      } else {
+        throw error;
+      }
     }
   }
 
@@ -1818,6 +1838,7 @@ export async function suggestHighlights(input: HighlightRequest): Promise<AiHigh
     const textProbe = await resolveTextProvider();
     const transcription = resolveTranscription(textProbe.provider);
     if (!transcription.provider) {
+      if (captionRateLimited) throw captionRateLimited;
       if (source.platform === 'youtube') {
         throw new AppError(
           409,
@@ -1893,6 +1914,11 @@ export async function suggestHighlights(input: HighlightRequest): Promise<AiHigh
   };
 
   const noteParts: string[] = [];
+  if (captionRateLimited) {
+    noteParts.push(
+      'YouTube captions were rate-limited (HTTP 429), so the transcript was generated from the audio instead.',
+    );
+  }
   if (range.truncated) {
     noteParts.push(
       `Only the first ${formatClock(config.aiMaxAnalyzeSeconds)} of the selection was analyzed (AI_MAX_ANALYZE_MINUTES=${Math.round(config.aiMaxAnalyzeSeconds / 60)}).`,

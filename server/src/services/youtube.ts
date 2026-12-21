@@ -109,6 +109,14 @@ export function mapYtDlpError(raw: string): AppError {
   if (text.includes('requested format is not available')) {
     return new AppError(422, 'YOUTUBE_FORMAT_UNAVAILABLE', 'No compatible MP4 format was available for this video.');
   }
+  if (text.includes('http error 429') || text.includes('too many requests')) {
+    return new AppError(
+      429,
+      'YOUTUBE_RATE_LIMITED',
+      'YouTube is rate-limiting requests right now (HTTP 429 Too Many Requests).',
+      'Wait a few minutes and try again, or upload your own recording to avoid YouTube downloads for now.',
+    );
+  }
   if (
     text.includes('http error 403') ||
     text.includes('server returned 403') ||
@@ -152,7 +160,7 @@ export function mapYtDlpError(raw: string): AppError {
     502,
     'YOUTUBE_MEDIA_FAILED',
     'YouTube media could not be downloaded by the server.',
-    'Retry the render, upload your own recording, or configure YOUTUBE_API_KEY and (optionally) authorized server-side cookies.',
+    'Retry the render, upload your own recording, or configure YTDLP_COOKIES_FILE with cookies for an account you are authorized to use.',
   );
 }
 
