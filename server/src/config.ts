@@ -39,6 +39,14 @@ function envPath(name: string): string {
   return path.isAbsolute(value) ? value : path.resolve(repoRoot, value);
 }
 
+// Bare command names stay on PATH; relative paths are anchored to the repo root
+// so tools keep working when spawned from per-job working directories.
+function envToolPath(name: string, fallback = ''): string {
+  const value = envString(name, fallback);
+  if (!value) return '';
+  return /[\\/]/.test(value) ? path.resolve(repoRoot, value) : value;
+}
+
 function readVersion(): string {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
@@ -95,12 +103,12 @@ export const config = {
   clipTtlDays: envInt('CLIP_TTL_DAYS', 0, 0, 3650),
   cleanupIntervalMs: envInt('CLEANUP_INTERVAL_MINUTES', 30, 1, 1440) * 60 * 1000,
 
-  ffmpegPath: envString('FFMPEG_PATH', 'ffmpeg') || 'ffmpeg',
-  ffprobePath: envString('FFPROBE_PATH', 'ffprobe') || 'ffprobe',
-  ytdlpPath: envString('YTDLP_PATH'),
+  ffmpegPath: envToolPath('FFMPEG_PATH', 'ffmpeg') || 'ffmpeg',
+  ffprobePath: envToolPath('FFPROBE_PATH', 'ffprobe') || 'ffprobe',
+  ytdlpPath: envToolPath('YTDLP_PATH'),
   youtubeApiKey: envString('YOUTUBE_API_KEY'),
   youtubeMediaMode: mediaModeRaw as 'auto' | 'off',
-  ytdlpCookiesFile: envString('YTDLP_COOKIES_FILE'),
+  ytdlpCookiesFile: envPath('YTDLP_COOKIES_FILE'),
 
   allowDirectUrl: envBool('ALLOW_DIRECT_URL', true),
   allowPrivateMediaUrls: envBool('ALLOW_PRIVATE_MEDIA_URLS', false),

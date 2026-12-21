@@ -109,7 +109,27 @@ export function mapYtDlpError(raw: string): AppError {
   if (text.includes('requested format is not available')) {
     return new AppError(422, 'YOUTUBE_FORMAT_UNAVAILABLE', 'No compatible MP4 format was available for this video.');
   }
-  if (text.includes('ffmpeg') && (text.includes('not found') || text.includes('not installed') || text.includes('exited with code'))) {
+  if (
+    text.includes('http error 403') ||
+    text.includes('server returned 403') ||
+    text.includes('403 forbidden')
+  ) {
+    return new AppError(
+      422,
+      'YOUTUBE_FORBIDDEN',
+      'YouTube refused the media request (HTTP 403).',
+      'This is usually temporary or IP-based. Retry the render, configure authorized cookies on the server, or upload the recording.',
+    );
+  }
+  if (
+    text.includes('ffmpeg not found') ||
+    text.includes('ffmpeg is not installed') ||
+    text.includes('ffmpeg not installed') ||
+    text.includes('ffprobe not found') ||
+    text.includes('could not find ffmpeg') ||
+    (text.includes('ffmpeg-location') && text.includes('does not exist')) ||
+    (text.includes('ffmpeg') && text.includes('is not recognized'))
+  ) {
     return new AppError(
       500,
       'FFMPEG_MISSING',
@@ -127,14 +147,6 @@ export function mapYtDlpError(raw: string): AppError {
   }
   if (text.includes('drm')) {
     return new AppError(422, 'DRM_PROTECTED', 'This video is DRM-protected and is not supported.', 'ClipForge never bypasses DRM.');
-  }
-  if (text.includes('http error 403')) {
-    return new AppError(
-      422,
-      'YOUTUBE_FORBIDDEN',
-      'YouTube refused the media request (HTTP 403).',
-      'This is usually temporary or IP-based. Retry, configure authorized cookies on the server, or upload the recording.',
-    );
   }
   return new AppError(
     502,
